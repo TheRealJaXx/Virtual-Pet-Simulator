@@ -1,0 +1,159 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStatInt(val) {
+      return val is int && val >= 0 && val <= 100;
+    }
+
+    function isValidPalette(palette) {
+      return palette in ['SAGE_MOSS', 'BERRY_PEACH', 'CREAM_HONEY', 'LAVENDER_MIST'];
+    }
+
+    function isValidStage(stage) {
+      return stage in ['EGG', 'BABY', 'TEEN', 'ADULT'];
+    }
+
+    function isValidPetProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 20 &&
+             isValidPalette(data.speciesPalette) &&
+             isValidStage(data.stage) &&
+             data.xp is int && data.xp >= 0 && data.xp <= 1000000 &&
+             data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
+             isStatInt(data.hunger) &&
+             isStatInt(data.hygiene) &&
+             isStatInt(data.energy) &&
+             isStatInt(data.happiness) &&
+             data.sleeping is bool &&
+             data.equippedAccessoryId is string && data.equippedAccessoryId.size() <= 40 &&
+             data.unlockedAccessories is list &&
+             data.unlockedAccessories.size() <= 30 &&
+             (data.unlockedAccessories.size() == 0 || data.unlockedAccessories[0] is string) &&
+             data.equippedThemeId is string &&
+             data.equippedThemeId.size() >= 1 &&
+             data.equippedThemeId.size() <= 40 &&
+             data.unlockedThemes is list &&
+             data.unlockedThemes.size() <= 10 &&
+             (data.unlockedThemes.size() == 0 || data.unlockedThemes[0] is string) &&
+             data.checkInStreak is int && data.checkInStreak >= 0 && data.checkInStreak <= 10000 &&
+             data.lastCheckInEpochDay is int && data.lastCheckInEpochDay >= 0 && data.lastCheckInEpochDay <= 100000;
+    }
+
+    function isValidActionType(actionType) {
+      return actionType in [
+        'HATCH', 'FEED', 'CLEAN', 'PLAY', 'SLEEP', 'WAKE',
+        'CHECK_IN', 'MINI_GAME', 'REWARD_AD', 'SHOP_BUY', 'EVOLVE'
+      ];
+    }
+
+    function isValidActivityLog(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             isValidActionType(data.actionType) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 80 &&
+             data.coinsDelta is int && data.coinsDelta >= -10000 && data.coinsDelta <= 10000 &&
+             data.xpDelta is int && data.xpDelta >= 0 && data.xpDelta <= 10000;
+    }
+
+    match /users/{userId}/pet/{petId} {
+      allow get: if isOwner(userId) && isValidId(petId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(petId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'speciesPalette', 'stage', 'xp', 'coins',
+                         'hunger', 'hygiene', 'energy', 'happiness', 'sleeping',
+                         'equippedAccessoryId', 'unlockedAccessories',
+                         'equippedThemeId', 'unlockedThemes',
+                         'checkInStreak', 'lastCheckInEpochDay',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'speciesPalette', 'stage', 'xp', 'coins',
+                         'hunger', 'hygiene', 'energy', 'happiness', 'sleeping',
+                         'equippedAccessoryId', 'unlockedAccessories',
+                         'equippedThemeId', 'unlockedThemes',
+                         'checkInStreak', 'lastCheckInEpochDay',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidPetProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(petId) &&
+                       isValidPetProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'speciesPalette', 'stage', 'xp', 'coins',
+                         'hunger', 'hygiene', 'energy', 'happiness', 'sleeping',
+                         'equippedAccessoryId', 'unlockedAccessories',
+                         'equippedThemeId', 'unlockedThemes',
+                         'checkInStreak', 'lastCheckInEpochDay',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(petId);
+    }
+
+    match /users/{userId}/activity_logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(logId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'actionType', 'title', 'coinsDelta', 'xpDelta', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'actionType', 'title', 'coinsDelta', 'xpDelta', 'createdAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidActivityLog(incoming());
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+  }
+}

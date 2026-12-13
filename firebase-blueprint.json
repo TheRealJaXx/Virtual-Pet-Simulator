@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "PetProfile": {
+      "title": "PetProfile",
+      "description": "A user's virtual pocket pet profile, vital stats, progression, equipped cosmetics, and daily check-in streak.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the virtual pet (1 to 20 characters)."
+        },
+        "speciesPalette": {
+          "type": "string",
+          "enum": ["SAGE_MOSS", "BERRY_PEACH", "CREAM_HONEY", "LAVENDER_MIST"],
+          "description": "Color palette variant of the pocket creature."
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["EGG", "BABY", "TEEN", "ADULT"],
+          "description": "Current evolution stage."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Total accumulated experience points."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "In-game coins earned via care, check-ins, mini-games, and optional rewarded ads."
+        },
+        "hunger": {
+          "type": "integer",
+          "description": "Hunger stat from 0 to 100."
+        },
+        "hygiene": {
+          "type": "integer",
+          "description": "Cleanliness stat from 0 to 100."
+        },
+        "energy": {
+          "type": "integer",
+          "description": "Energy stat from 0 to 100."
+        },
+        "happiness": {
+          "type": "integer",
+          "description": "Happiness stat from 0 to 100."
+        },
+        "sleeping": {
+          "type": "boolean",
+          "description": "Whether the pet is currently resting or napping."
+        },
+        "equippedAccessoryId": {
+          "type": "string",
+          "description": "Currently equipped accessory ID, or empty string when none."
+        },
+        "unlockedAccessories": {
+          "type": "array",
+          "description": "List of unlocked accessory IDs (up to 30)."
+        },
+        "equippedThemeId": {
+          "type": "string",
+          "description": "Currently equipped habitat room theme ID."
+        },
+        "unlockedThemes": {
+          "type": "array",
+          "description": "List of unlocked habitat room theme IDs (up to 10)."
+        },
+        "checkInStreak": {
+          "type": "integer",
+          "description": "Consecutive daily cozy check-in streak count."
+        },
+        "lastCheckInEpochDay": {
+          "type": "integer",
+          "description": "Epoch day number of the last claimed daily check-in (0 if never claimed)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when pet was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when pet was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "speciesPalette",
+        "stage",
+        "xp",
+        "coins",
+        "hunger",
+        "hygiene",
+        "energy",
+        "happiness",
+        "sleeping",
+        "equippedAccessoryId",
+        "unlockedAccessories",
+        "equippedThemeId",
+        "unlockedThemes",
+        "checkInStreak",
+        "lastCheckInEpochDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "Append-only log entry of pet care actions, mini-game rewards, check-ins, and evolutions.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["HATCH", "FEED", "CLEAN", "PLAY", "SLEEP", "WAKE", "CHECK_IN", "MINI_GAME", "REWARD_AD", "SHOP_BUY", "EVOLVE"],
+          "description": "Category of the logged activity."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable description of the event (1 to 80 characters)."
+        },
+        "coinsDelta": {
+          "type": "integer",
+          "description": "Coins gained or spent during this event."
+        },
+        "xpDelta": {
+          "type": "integer",
+          "description": "XP gained during this event."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the event (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "actionType", "title", "coinsDelta", "xpDelta", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/pet/{petId}": {
+      "schema": { "$ref": "#/entities/PetProfile" },
+      "description": "Stores the authenticated user's virtual pet profile and live vital stats."
+    },
+    "/users/{userId}/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogEntry" },
+      "description": "Stores recent pet care actions, mini-game wins, and evolution milestones."
+    }
+  }
+}

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MonetizationOn
@@ -28,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -46,7 +49,6 @@ import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.RoomTheme
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.example.R
-import com.example.ads.CozyAdBanner
 import com.example.ads.rememberRewardedAdController
 import com.example.data.PetProfile
 
@@ -58,7 +60,10 @@ fun ShopScreen(
   onBuyOrEquipTheme: (RoomTheme) -> Unit,
   onRewardedAdEarned: () -> Unit,
   onShowMessage: (String) -> Unit,
+  onBack: () -> Unit,
 ) {
+  BackHandler { onBack() }
+
   val rewardedAdController = rememberRewardedAdController()
 
   Column(
@@ -92,7 +97,18 @@ fun ShopScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("Cozy Shop", style = MaterialTheme.typography.headlineSmall)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("shop_back_button"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Habitat")
+              }
+              Text("Cozy Shop", style = MaterialTheme.typography.headlineSmall)
+            }
             Surface(
               shape = RoundedCornerShape(20.dp),
               color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -213,8 +229,6 @@ fun ShopScreen(
         }
       }
     }
-
-    CozyAdBanner()
   }
 }
 

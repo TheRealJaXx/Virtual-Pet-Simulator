@@ -3,9 +3,10 @@ package com.example.data
 import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.CareActionOutcome
 import com.aistudio.pocketpal.shared.EvolutionStage
+import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.RoomTheme
-import com.aistudio.pocketpal.shared.SpeciesPalette
 import kotlinx.coroutines.flow.Flow
 
 interface PetGateway {
@@ -15,7 +16,12 @@ interface PetGateway {
   suspend fun createInitialPet(
     userId: String,
     petName: String,
-    palette: SpeciesPalette,
+    species: PetSpecies,
+  ): Result<Unit>
+
+  suspend fun completeEggHatch(
+    userId: String,
+    currentPet: PetProfile,
   ): Result<Unit>
 
   suspend fun performCareAction(
@@ -24,17 +30,17 @@ interface PetGateway {
     action: PetCareAction,
   ): Result<CareActionOutcome>
 
-  suspend fun claimDailyCheckIn(
+  suspend fun feedPet(
     userId: String,
     currentPet: PetProfile,
-  ): Result<Int>
+    food: FoodItem,
+  ): Result<CareActionOutcome>
 
   suspend fun recordMiniGameReward(
     userId: String,
     currentPet: PetProfile,
     gameName: String,
     coinsEarned: Int,
-    xpEarned: Int,
   ): Result<EvolutionStage?>
 
   suspend fun grantRewardedAdBonus(
@@ -57,5 +63,17 @@ interface PetGateway {
   suspend fun renamePet(
     userId: String,
     newName: String,
+  ): Result<Unit>
+
+  fun observeHasResetPin(userId: String): Flow<Boolean>
+
+  suspend fun saveResetPin(
+    userId: String,
+    pin: String,
+  ): Result<Unit>
+
+  suspend fun resetPetWithPin(
+    userId: String,
+    pin: String,
   ): Result<Unit>
 }

@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -15,34 +19,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PixelPetSprite
 import com.aistudio.pocketpal.shared.SpeciesPalette
+import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.example.data.ActivityLogEntry
 import com.example.data.PetProfile
-import com.example.wear.WearBridge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,20 +54,21 @@ import java.util.Locale
 fun JournalScreen(
   pet: PetProfile?,
   logs: List<ActivityLogEntry>,
+  onBack: () -> Unit,
 ) {
-  val context = LocalContext.current
-  var wearAvailable by remember { mutableStateOf<Boolean?>(null) }
+  BackHandler { onBack() }
 
-  LaunchedEffect(Unit) {
-    wearAvailable = WearBridge.isWearableAvailable(context)
+  val snapshot = remember(pet) {
+    pet?.let { StatDecayEngine.applyElapsedDecay(it.toSnapshot(), System.currentTimeMillis()) }
   }
-
   val palette = remember(pet?.speciesPalette) {
     SpeciesPalette.fromNameOrDefault(pet?.speciesPalette)
   }
-  val currentStage = remember(pet?.stage) {
-    EvolutionStage.fromNameOrDefault(pet?.stage)
+  val currentStage = remember(snapshot?.stage) {
+    snapshot?.stage ?: EvolutionStage.BABY
   }
+  val ageDays = remember(snapshot?.createdAtMillis) { snapshot?.ageDays() ?: 0 }
+  val ageLabel = if (ageDays == 1) "1 yr" else "$ageDays yrs"
 
   Box(
     modifier = Modifier.fillMaxSize(),
@@ -78,61 +82,81 @@ fun JournalScreen(
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       item {
-        Text("Companion Journal", style = MaterialTheme.typography.headlineSmall)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("stats_back_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Habitat")
+          }
+          Text("Stats & Journal", style = MaterialTheme.typography.headlineSmall)
+        }
       }
 
-      // Multi-surface Companion Guide Card
-      item {
-        Card(
-          shape = RoundedCornerShape(20.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp)),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+      if (snapshot != null) {
+        item {
+          Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+              .fillMaxWidth()
+              .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp)),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+              modifier = Modifier.padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Icon(Icons.Filled.Watch, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Column {
-                Text("Wear OS Watch Companion", style = MaterialTheme.typography.titleMedium)
-                Text(
-                  when (wearAvailable) {
-                    true -> "Wearable Data Layer active — actions sync automatically"
-                    false -> "Ready to sync once paired with a Wear OS watch"
-                    null -> "Checking Wearable Data Layer..."
-                  },
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column {
+                  Text("${snapshot.name} • ${snapshot.stage.displayName}", style = MaterialTheme.typography.titleLarge)
+                  Text(
+                    text = "Age: $ageLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                  Text(
+                    text = snapshot.mood.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
               }
-            }
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Icon(Icons.Filled.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-              Column {
-                Text("Home Screen Widget", style = MaterialTheme.typography.titleMedium)
-                Text(
-                  "Long-press your Android home screen → Widgets → PocketPal to pin quick Feed & Play controls.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatsMeter("Hunger", snapshot.hunger, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                StatsMeter("Hygiene", snapshot.hygiene, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
               }
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatsMeter("Energy", snapshot.energy, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                StatsMeter("Happiness", snapshot.happiness, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+              }
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatsMeter("Health", snapshot.health, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                StatsMeter("Education", snapshot.education, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+              }
+              StatsMeter("Music", snapshot.music, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth())
             }
           }
         }
       }
 
-      // Evolution Roadmap
+      // Stage History (evolution timing kept hidden so pets can vary)
       item {
-        Text("Evolution Roadmap", style = MaterialTheme.typography.titleLarge)
+        Text("Stage History", style = MaterialTheme.typography.titleLarge)
       }
 
       item {
@@ -141,9 +165,7 @@ fun JournalScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           EvolutionStage.entries.forEach { stage ->
-            val unlocked = (pet != null) && (
-              stage.ordinal <= currentStage.ordinal || pet.xp >= stage.xpThreshold
-            )
+            val unlocked = (snapshot != null) && (stage.ordinal <= currentStage.ordinal)
             Surface(
               shape = RoundedCornerShape(16.dp),
               color = if (unlocked) {
@@ -171,14 +193,26 @@ fun JournalScreen(
                     .background(MaterialTheme.colorScheme.surface),
                   contentAlignment = Alignment.Center,
                 ) {
-                  PixelPetSprite(
-                    snapshot = PetSnapshot(speciesPalette = palette, stage = stage),
-                    modifier = Modifier.size(40.dp),
-                  )
+                  if (unlocked) {
+                    PixelPetSprite(
+                      snapshot = PetSnapshot(speciesPalette = palette, stage = stage),
+                      modifier = Modifier.size(40.dp),
+                    )
+                  } else {
+                    Text("?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
                 }
-                Text(stage.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 Text(
-                  "${stage.xpThreshold} XP",
+                  text = if (unlocked) stage.displayName else "???",
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                )
+                Text(
+                  text = when {
+                    stage == currentStage -> "Current"
+                    unlocked -> "Reached"
+                    else -> "Locked"
+                  },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -237,6 +271,35 @@ fun JournalScreen(
 }
 
 @Composable
+private fun StatsMeter(
+  label: String,
+  value: Int,
+  tint: Color,
+  modifier: Modifier = Modifier,
+) {
+  val animatedProgress by animateFloatAsState(
+    targetValue = (value / 100f).coerceIn(0f, 1f),
+    animationSpec = spring(),
+    label = "stats_meter_$label",
+  )
+  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text("$value%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+    }
+    LinearProgressIndicator(
+      progress = { animatedProgress },
+      color = tint,
+      trackColor = MaterialTheme.colorScheme.surfaceVariant,
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(8.dp)
+        .clip(RoundedCornerShape(4.dp)),
+    )
+  }
+}
+
+@Composable
 private fun ActivityLogCard(log: ActivityLogEntry) {
   val dateText = remember(log.createdAt) {
     val date = log.createdAt?.toDate() ?: Date()
@@ -267,13 +330,6 @@ private fun ActivityLogCard(log: ActivityLogEntry) {
             text = "${prefix}${log.coinsDelta} c",
             style = MaterialTheme.typography.labelSmall,
             color = if (log.coinsDelta > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-          )
-        }
-        if (log.xpDelta > 0L) {
-          Text(
-            text = "+${log.xpDelta} XP",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.tertiary,
           )
         }
       }

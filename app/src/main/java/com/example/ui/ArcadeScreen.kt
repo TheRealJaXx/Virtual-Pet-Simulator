@@ -42,6 +42,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,11 +80,16 @@ private enum class ArcadeGame { MENU, SNACK_CATCH, PIXEL_MEMORY }
 fun ArcadeScreen(
   pet: PetProfile?,
   onRewardEarned: (gameName: String, coins: Int, xp: Int) -> Unit,
+  onBack: () -> Unit,
 ) {
   var activeGame by remember { mutableStateOf(ArcadeGame.MENU) }
 
-  if (activeGame != ArcadeGame.MENU) {
-    BackHandler { activeGame = ArcadeGame.MENU }
+  BackHandler {
+    if (activeGame != ArcadeGame.MENU) {
+      activeGame = ArcadeGame.MENU
+    } else {
+      onBack()
+    }
   }
 
   Column(
@@ -108,6 +115,7 @@ fun ArcadeScreen(
           ArcadeGame.MENU -> ArcadeMenu(
             onPlaySnackCatch = { activeGame = ArcadeGame.SNACK_CATCH },
             onPlayMemory = { activeGame = ArcadeGame.PIXEL_MEMORY },
+            onBack = onBack,
           )
 
           ArcadeGame.SNACK_CATCH -> SnackCatchGame(
@@ -139,6 +147,7 @@ fun ArcadeScreen(
 private fun ArcadeMenu(
   onPlaySnackCatch: () -> Unit,
   onPlayMemory: () -> Unit,
+  onBack: () -> Unit,
 ) {
   Column(
     modifier = Modifier
@@ -147,9 +156,20 @@ private fun ArcadeMenu(
       .padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    Text("Pocket Arcade", style = MaterialTheme.typography.headlineSmall)
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      IconButton(
+        onClick = onBack,
+        modifier = Modifier.testTag("arcade_back_button"),
+      ) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Habitat")
+      }
+      Text("Pocket Arcade", style = MaterialTheme.typography.headlineSmall)
+    }
     Text(
-      "Play relaxing mini-games to earn Coins & XP for accessories and evolution.",
+      "Play mini-games to earn Coins for accessories & room themes.",
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -158,7 +178,7 @@ private fun ArcadeMenu(
       icon = Icons.Filled.Cookie,
       title = "Snack Catch",
       subtitle = "Slide your basket to catch falling golden berries & biscuits. Avoid burnt toast!",
-      rewardHint = "Up to +35 Coins & +25 XP",
+      rewardHint = "Coins earned by score (+2 per pt, max 40)",
       buttonTag = "play_snack_catch_button",
       onClick = onPlaySnackCatch,
     )
@@ -167,7 +187,7 @@ private fun ArcadeMenu(
       icon = Icons.Filled.GridView,
       title = "Pixel Memory",
       subtitle = "Flip cozy tiles and match all 6 pixel pairs at your own pace.",
-      rewardHint = "Up to +30 Coins & +22 XP",
+      rewardHint = "6–30 Coins based on how few moves you take",
       buttonTag = "play_pixel_memory_button",
       onClick = onPlayMemory,
     )
@@ -249,21 +269,30 @@ private fun SnackCatchGame(
   onFinish: (coins: Int, xp: Int) -> Unit,
   onBack: () -> Unit,
 ) {
+  val durationMillis = 20_000L
   var basketX by remember { mutableFloatStateOf(0.5f) }
   var score by remember { mutableIntStateOf(0) }
-  var timeLeftSec by remember { mutableIntStateOf(20) }
+  var remainingMillis by remember { mutableLongStateOf(durationMillis) }
   var finished by remember { mutableStateOf(false) }
   var snacks by remember { mutableStateOf<List<FallingSnack>>(emptyList()) }
 
+  val timeLeftSec = ((remainingMillis + 999L) / 1000L).toInt().coerceIn(0, 20)
+  val timerFraction = (remainingMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+
   LaunchedEffect(Unit) {
+    val startTime = System.currentTimeMillis()
     var nextId = 1
     var tick = 0
-    while (timeLeftSec > 0) {
+    while (true) {
+      val elapsed = System.currentTimeMillis() - startTime
+      val left = (durationMillis - elapsed).coerceAtLeast(0L)
+      remainingMillis = left
+      if (left <= 0L) {
+        finished = true
+        break
+      }
       delay(33L)
       tick++
-      if (tick % 30 == 0) {
-        timeLeftSec--
-      }
       val spawned = if (tick % 14 == 0) {
         val roll = Random.nextFloat()
         snacks + FallingSnack(
@@ -294,7 +323,6 @@ private fun SnackCatchGame(
       }
       snacks = remaining
     }
-    finished = true
   }
 
   Column(
@@ -314,14 +342,49 @@ private fun SnackCatchGame(
         }
         Text("Snack Catch", style = MaterialTheme.typography.titleLarge)
       }
-      Text(
-        text = "Score: $score  •  ${timeLeftSec}s",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = if (timeLeftSec <= 5) {
+            MaterialTheme.colorScheme.errorContainer
+          } else {
+            MaterialTheme.colorScheme.secondaryContainer
+          },
+        ) {
+          Text(
+            text = "Time ${timeLeftSec}s",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (timeLeftSec <= 5) {
+              MaterialTheme.colorScheme.onErrorContainer
+            } else {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            },
+            modifier = Modifier
+              .padding(horizontal = 10.dp, vertical = 4.dp)
+              .testTag("snack_catch_timer"),
+          )
+        }
+        Text(
+          text = "Score: $score",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
     }
 
     if (!finished) {
+      LinearProgressIndicator(
+        progress = { timerFraction },
+        color = if (timeLeftSec <= 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(8.dp)
+          .clip(RoundedCornerShape(4.dp)),
+      )
       val bgColor = Color(0xFFDCE7CC)
       val basketColor = MaterialTheme.colorScheme.primary
       val berryColor = Color(0xFFE06D53)
@@ -393,8 +456,8 @@ private fun SnackCatchGame(
         }
       }
     } else {
-      val coins = (10 + score * 2).coerceIn(10, 35)
-      val xp = (10 + score).coerceIn(10, 25)
+      val coins = (score * 2).coerceIn(0, 40)
+      val xp = (4 + score).coerceIn(4, 25)
       Card(
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -411,7 +474,7 @@ private fun SnackCatchGame(
             textAlign = TextAlign.Center,
           )
           Text(
-            "+$coins Coins  •  +$xp XP",
+            "+$coins Coins",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.secondary,
           )
@@ -564,9 +627,8 @@ private fun PixelMemoryGame(
         }
       }
     } else {
-      val bonus = (14 - moves).coerceAtLeast(0)
-      val coins = (16 + bonus).coerceIn(16, 30)
-      val xp = (14 + bonus / 2).coerceIn(14, 22)
+      val coins = (30 - moves).coerceIn(6, 30)
+      val xp = (20 - moves / 2).coerceIn(10, 22)
       Spacer(Modifier.height(16.dp))
       Card(
         shape = RoundedCornerShape(22.dp),
@@ -590,7 +652,7 @@ private fun PixelMemoryGame(
             textAlign = TextAlign.Center,
           )
           Text(
-            "+$coins Coins  •  +$xp XP",
+            "+$coins Coins",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.secondary,
           )

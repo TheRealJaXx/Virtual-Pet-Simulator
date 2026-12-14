@@ -5,12 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.EvolutionStage
+import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.RoomTheme
-import com.aistudio.pocketpal.shared.SpeciesPalette
 import com.example.data.ActivityLogEntry
 import com.example.data.PetGateway
-import com.example.data.PetLocalCache
 import com.example.data.PetProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -32,7 +32,6 @@ sealed interface UiState<out T> {
 
 class PetViewModel(
   private val repository: PetGateway,
-  private val localCache: PetLocalCache,
   private val currentUserId: String,
 ) : ViewModel() {
 
@@ -68,11 +67,17 @@ class PetViewModel(
       initialValue = emptyList(),
     )
 
-  val nightLampEnabled: StateFlow<Boolean> = localCache.nightLampFlow
+  val hasResetPinState: StateFlow<Boolean?> = repository.observeHasResetPin(currentUserId)
+    .map<Boolean, Boolean?> { it }
+    .catch { error ->
+      if (error is CancellationException) throw error
+      Log.w(TAG, "Error observing reset PIN state", error)
+      emit(false)
+    }
     .stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-      initialValue = false,
+      initialValue = null,
     )
 
   private val _isBusy = MutableStateFlow(false)
@@ -98,23 +103,33 @@ class PetViewModel(
     _evolvedTo.value = null
   }
 
-  fun toggleNightLamp() {
-    viewModelScope.launch {
-      localCache.setNightLamp(!nightLampEnabled.value)
-    }
-  }
-
-  fun hatchPet(name: String, palette: SpeciesPalette) {
+  fun hatchPet(name: String, species: PetSpecies) {
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.createInitialPet(currentUserId, name, palette)
+      val res = repository.createInitialPet(currentUserId, name, species)
       _isBusy.value = false
       res.onSuccess {
-        triggerBounce("+20 XP  +60 Coins")
-        _feedbackMessage.value = "Welcome home, ${name.trim().take(20)}!"
+        triggerBounce("+60 Coins")
+        _feedbackMessage.value = "Take good care of your ${species.displayName} egg!"
       }.onFailure { err ->
-        _feedbackMessage.value = err.message ?: "Could not hatch pet"
+        _feedbackMessage.value = err.message ?: "Could not adopt egg"
+      }
+    }
+  }
+
+  fun completeEggHatch() {
+    val pet = (petState.value as? UiState.Success)?.data ?: return
+    if (pet.stage != EvolutionStage.EGG.name || _isBusy.value) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = repository.completeEggHatch(currentUserId, pet)
+      _isBusy.value = false
+      res.onSuccess {
+        triggerBounce("Hatched!")
+        _feedbackMessage.value = "${pet.name} hatched!"
+      }.onFailure { err ->
+        _feedbackMessage.value = err.message ?: "Could not finish hatching"
       }
     }
   }
@@ -127,7 +142,7 @@ class PetViewModel(
       val res = repository.performCareAction(currentUserId, pet, action)
       _isBusy.value = false
       res.onSuccess { outcome ->
-        triggerBounce("+${outcome.xpGained} XP  +${outcome.coinsGained} Coins")
+        triggerBounce(action.label)
         if (outcome.evolvedTo != null) {
           _evolvedTo.value = outcome.evolvedTo
         }
@@ -137,29 +152,31 @@ class PetViewModel(
     }
   }
 
-  fun claimDailyCheckIn() {
+  fun feedPet(food: FoodItem) {
     val pet = (petState.value as? UiState.Success)?.data ?: return
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.claimDailyCheckIn(currentUserId, pet)
+      val res = repository.feedPet(currentUserId, pet, food)
       _isBusy.value = false
-      res.onSuccess { coins ->
-        triggerBounce("+$coins Coins  +25 XP")
-        _feedbackMessage.value = "Daily Cozy Check-In claimed! +$coins Coins"
+      res.onSuccess { outcome ->
+        triggerBounce("${food.name}!")
+        if (outcome.evolvedTo != null) {
+          _evolvedTo.value = outcome.evolvedTo
+        }
       }.onFailure { err ->
-        _feedbackMessage.value = err.message ?: "Check-in already claimed today"
+        _feedbackMessage.value = err.message ?: "Could not feed pet"
       }
     }
   }
 
-  fun recordMiniGameReward(gameName: String, coinsEarned: Int, xpEarned: Int) {
+  fun recordMiniGameReward(gameName: String, coinsEarned: Int) {
     val pet = (petState.value as? UiState.Success)?.data ?: return
     viewModelScope.launch {
-      val res = repository.recordMiniGameReward(currentUserId, pet, gameName, coinsEarned, xpEarned)
+      val res = repository.recordMiniGameReward(currentUserId, pet, gameName, coinsEarned)
       res.onSuccess { evolved ->
-        triggerBounce("+$coinsEarned Coins  +$xpEarned XP")
-        _feedbackMessage.value = "$gameName complete! +$coinsEarned Coins, +$xpEarned XP"
+        triggerBounce("+$coinsEarned Coins")
+        _feedbackMessage.value = "$gameName complete! +$coinsEarned Coins"
         if (evolved != null) _evolvedTo.value = evolved
       }.onFailure { err ->
         _feedbackMessage.value = err.message ?: "Could not save mini-game reward"
@@ -220,6 +237,42 @@ class PetViewModel(
         _feedbackMessage.value = "Renamed to ${newName.trim().take(20)}!"
       }.onFailure { err ->
         _feedbackMessage.value = err.message ?: "Could not rename pet"
+      }
+    }
+  }
+
+  fun saveResetPin(
+    pin: String,
+    onComplete: () -> Unit = {},
+  ) {
+    if (_isBusy.value) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = repository.saveResetPin(currentUserId, pin)
+      _isBusy.value = false
+      res.onSuccess {
+        _feedbackMessage.value = "Secret reset PIN saved!"
+        onComplete()
+      }.onFailure { err ->
+        _feedbackMessage.value = err.message ?: "Could not save secret PIN"
+      }
+    }
+  }
+
+  fun resetPetWithPin(
+    pin: String,
+    onResult: (String?) -> Unit,
+  ) {
+    if (_isBusy.value) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = repository.resetPetWithPin(currentUserId, pin)
+      _isBusy.value = false
+      res.onSuccess {
+        _feedbackMessage.value = "Pet reset! Choose your next PocketPal."
+        onResult(null)
+      }.onFailure { err ->
+        onResult(err.message ?: "Could not reset pet")
       }
     }
   }

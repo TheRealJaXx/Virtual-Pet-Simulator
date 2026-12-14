@@ -13,6 +13,11 @@
           "type": "string",
           "description": "Display name of the virtual pet (1 to 20 characters)."
         },
+        "species": {
+          "type": "string",
+          "enum": ["DOG", "CAT", "FISH", "MOUSE", "TURTLE", "BIRD", "RABBIT"],
+          "description": "Chosen creature species."
+        },
         "speciesPalette": {
           "type": "string",
           "enum": ["SAGE_MOSS", "BERRY_PEACH", "CREAM_HONEY", "LAVENDER_MIST"],
@@ -29,7 +34,7 @@
         },
         "coins": {
           "type": "integer",
-          "description": "In-game coins earned via care, check-ins, mini-games, and optional rewarded ads."
+          "description": "In-game coins earned from mini-game performance and optional rewarded ads."
         },
         "hunger": {
           "type": "integer",
@@ -69,11 +74,43 @@
         },
         "checkInStreak": {
           "type": "integer",
-          "description": "Consecutive daily cozy check-in streak count."
+          "description": "Legacy check-in streak field retained for schema stability."
         },
         "lastCheckInEpochDay": {
           "type": "integer",
-          "description": "Epoch day number of the last claimed daily check-in (0 if never claimed)."
+          "description": "Legacy check-in epoch day field retained for schema stability."
+        },
+        "health": {
+          "type": "integer",
+          "description": "Health stat from 0 to 100."
+        },
+        "education": {
+          "type": "integer",
+          "description": "Education stat from 0 to 100."
+        },
+        "music": {
+          "type": "integer",
+          "description": "Music stat from 0 to 100."
+        },
+        "poopPresent": {
+          "type": "boolean",
+          "description": "Whether uncleaned poop is currently on the habitat floor."
+        },
+        "poopCreatedAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis when the current poop spawned (0 when clean)."
+        },
+        "lastPoopAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis of the most recent poop spawn for 3-5x/day pacing."
+        },
+        "lowHungerSinceMillis": {
+          "type": "integer",
+          "description": "Epoch millis when hunger first dropped below 40% (0 when >= 40%)."
+        },
+        "sick": {
+          "type": "boolean",
+          "description": "Whether the pet is currently sick and needs a Health injection."
         },
         "createdAt": {
           "type": "string",
@@ -104,6 +141,14 @@
         "unlockedThemes",
         "checkInStreak",
         "lastCheckInEpochDay",
+        "health",
+        "education",
+        "music",
+        "poopPresent",
+        "poopCreatedAtMillis",
+        "lastPoopAtMillis",
+        "lowHungerSinceMillis",
+        "sick",
         "createdAt",
         "updatedAt"
       ]
@@ -119,7 +164,7 @@
         },
         "actionType": {
           "type": "string",
-          "enum": ["HATCH", "FEED", "CLEAN", "PLAY", "SLEEP", "WAKE", "CHECK_IN", "MINI_GAME", "REWARD_AD", "SHOP_BUY", "EVOLVE"],
+          "enum": ["HATCH", "FEED", "CLEAN", "PLAY", "EDUCATION", "MUSIC", "HEALTH", "SLEEP", "WAKE", "CHECK_IN", "MINI_GAME", "REWARD_AD", "SHOP_BUY", "EVOLVE"],
           "description": "Category of the logged activity."
         },
         "title": {
@@ -141,6 +186,31 @@
         }
       },
       "required": ["userId", "actionType", "title", "coinsDelta", "xpDelta", "createdAt"]
+    },
+    "SecuritySettings": {
+      "title": "SecuritySettings",
+      "description": "Salted hash of the user's secret pet-reset PIN.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "saltHex": {
+          "type": "string",
+          "description": "Random hex salt for the secret PIN."
+        },
+        "hashHex": {
+          "type": "string",
+          "description": "Iterated SHA-256 hex digest of salt + PIN."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when PIN was set or updated."
+        }
+      },
+      "required": ["userId", "saltHex", "hashHex", "updatedAt"]
     }
   },
   "firestore": {
@@ -151,6 +221,10 @@
     "/users/{userId}/activity_logs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLogEntry" },
       "description": "Stores recent pet care actions, mini-game wins, and evolution milestones."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SecuritySettings" },
+      "description": "Stores the salted PIN hash under settingId 'security'."
     }
   }
 }

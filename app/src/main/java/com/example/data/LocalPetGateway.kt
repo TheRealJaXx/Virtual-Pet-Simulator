@@ -4,18 +4,17 @@ import android.content.Context
 import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.CareActionOutcome
 import com.aistudio.pocketpal.shared.EvolutionStage
+import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSpecies
+import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
-import com.aistudio.pocketpal.shared.SpeciesPalette
 import com.aistudio.pocketpal.shared.StatDecayEngine
-import com.example.wear.WearBridge
-import com.example.widget.PocketPalWidgetUpdater
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import java.util.Date
-import java.util.concurrent.TimeUnit
 
 /**
  * Pure on-device PetGateway implementation used when testing in Local (No Sign-In) mode.
@@ -34,24 +33,34 @@ class LocalPetGateway(
   override suspend fun createInitialPet(
     userId: String,
     petName: String,
-    palette: SpeciesPalette,
+    species: PetSpecies,
   ): Result<Unit> = try {
     val cleanName = petName.trim().take(20)
     require(cleanName.isNotEmpty()) { "Please enter a name for your pet." }
-    val now = Timestamp(Date())
+    val nowMillis = System.currentTimeMillis()
+    val now = Timestamp(Date(nowMillis))
     val profile = PetProfile(
       docId = "local_primary",
       userId = "local_guest",
       name = cleanName,
-      speciesPalette = palette.name,
-      stage = EvolutionStage.BABY.name,
-      xp = 20L,
+      species = species.name,
+      speciesPalette = species.defaultPalette.name,
+      stage = EvolutionStage.EGG.name,
+      xp = 0L,
       coins = 60L,
-      hunger = 90L,
+      hunger = 80L,
       hygiene = 95L,
       energy = 90L,
       happiness = 95L,
+      health = 100L,
+      education = 50L,
+      music = 50L,
       sleeping = false,
+      poopPresent = false,
+      poopCreatedAtMillis = 0L,
+      lastPoopAtMillis = nowMillis,
+      lowHungerSinceMillis = 0L,
+      sick = false,
       equippedAccessoryId = "",
       unlockedAccessories = emptyList(),
       equippedThemeId = "COTTAGE_DAY",
@@ -61,12 +70,52 @@ class LocalPetGateway(
       createdAt = now,
       updatedAt = now,
     )
+    localCache.setEggStartMillis(nowMillis)
     saveAndSync(profile)
     localCache.appendLocalLog(
       actionType = "HATCH",
-      title = "Hatched $cleanName (${palette.displayName})!",
+      title = "Adopted a ${species.displayName} egg named $cleanName!",
       coinsDelta = 60,
-      xpDelta = 20,
+      xpDelta = 0,
+    )
+    Result.success(Unit)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
+  override suspend fun completeEggHatch(
+    userId: String,
+    currentPet: PetProfile,
+  ): Result<Unit> = try {
+    val outcome = StatDecayEngine.completeEggHatch(
+      snapshot = currentPet.toSnapshot(),
+      nowMillis = System.currentTimeMillis(),
+    )
+    val s = outcome.updated
+    val updated = currentPet.copy(
+      stage = s.stage.name,
+      hunger = s.hunger.toLong(),
+      hygiene = s.hygiene.toLong(),
+      energy = s.energy.toLong(),
+      happiness = s.happiness.toLong(),
+      health = s.health.toLong(),
+      sleeping = false,
+      poopPresent = false,
+      poopCreatedAtMillis = 0L,
+      lastPoopAtMillis = s.lastPoopAtMillis,
+      lowHungerSinceMillis = 0L,
+      sick = false,
+      updatedAt = Timestamp(Date()),
+    )
+    saveAndSync(updated)
+    localCache.setEggStartMillis(0L)
+    localCache.appendLocalLog(
+      actionType = "HATCH",
+      title = outcome.logTitle.take(80),
+      coinsDelta = 0,
+      xpDelta = 0,
     )
     Result.success(Unit)
   } catch (e: CancellationException) {
@@ -94,7 +143,15 @@ class LocalPetGateway(
       hygiene = s.hygiene.toLong(),
       energy = s.energy.toLong(),
       happiness = s.happiness.toLong(),
+      health = s.health.toLong(),
+      education = s.education.toLong(),
+      music = s.music.toLong(),
       sleeping = s.sleeping,
+      poopPresent = s.poopPresent,
+      poopCreatedAtMillis = s.poopCreatedAtMillis,
+      lastPoopAtMillis = s.lastPoopAtMillis,
+      lowHungerSinceMillis = s.lowHungerSinceMillis,
+      sick = s.sick,
       updatedAt = Timestamp(Date()),
     )
     saveAndSync(updatedProfile)
@@ -102,13 +159,13 @@ class LocalPetGateway(
       actionType = action.wireName,
       title = outcome.logTitle.take(80),
       coinsDelta = outcome.coinsGained,
-      xpDelta = outcome.xpGained,
+      xpDelta = 0,
     )
     if (outcome.evolvedTo != null) {
       localCache.appendLocalLog(
         actionType = "EVOLVE",
         title = "${s.name} evolved to ${outcome.evolvedTo!!.displayName}!",
-        coinsDelta = 20,
+        coinsDelta = 0,
         xpDelta = 0,
       )
     }
@@ -119,48 +176,50 @@ class LocalPetGateway(
     Result.failure(e)
   }
 
-  override suspend fun claimDailyCheckIn(
+  override suspend fun feedPet(
     userId: String,
     currentPet: PetProfile,
-  ): Result<Int> = try {
-    val todayEpochDay = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis())
-    if (currentPet.lastCheckInEpochDay == todayEpochDay) {
-      return Result.failure(IllegalStateException("Today's cozy check-in is already claimed!"))
-    }
-    val nextStreak = if (currentPet.lastCheckInEpochDay == todayEpochDay - 1L) {
-      (currentPet.checkInStreak + 1L).coerceAtMost(10_000L)
-    } else {
-      1L
-    }
-    val streakBonus = ((nextStreak - 1L).coerceAtMost(5L) * 5L).toInt()
-    val coinsEarned = 35 + streakBonus
-    val xpEarned = 25
-
-    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
-    val newXp = (snap.xp + xpEarned).coerceAtMost(1_000_000)
-    val newCoins = (snap.coins + coinsEarned).coerceAtMost(1_000_000)
-    val newEnergy = (snap.energy + 25).coerceAtMost(100)
-    val newHappiness = (snap.happiness + 18).coerceAtMost(100)
-    val newStage = EvolutionStage.stageForXp(newXp, snap.stage)
-
-    val updated = currentPet.copy(
-      stage = newStage.name,
-      xp = newXp.toLong(),
-      coins = newCoins.toLong(),
-      energy = newEnergy.toLong(),
-      happiness = newHappiness.toLong(),
-      checkInStreak = nextStreak,
-      lastCheckInEpochDay = todayEpochDay,
+    food: FoodItem,
+  ): Result<CareActionOutcome> = try {
+    val outcome = StatDecayEngine.applyFoodItem(
+      snapshot = currentPet.toSnapshot(),
+      food = food,
+      nowMillis = System.currentTimeMillis(),
+    )
+    val s = outcome.updated
+    val updatedProfile = currentPet.copy(
+      stage = s.stage.name,
+      xp = s.xp.toLong(),
+      coins = s.coins.toLong(),
+      hunger = s.hunger.toLong(),
+      hygiene = s.hygiene.toLong(),
+      energy = s.energy.toLong(),
+      happiness = s.happiness.toLong(),
+      health = s.health.toLong(),
+      sleeping = s.sleeping,
+      poopPresent = s.poopPresent,
+      poopCreatedAtMillis = s.poopCreatedAtMillis,
+      lastPoopAtMillis = s.lastPoopAtMillis,
+      lowHungerSinceMillis = s.lowHungerSinceMillis,
+      sick = s.sick,
       updatedAt = Timestamp(Date()),
     )
-    saveAndSync(updated)
+    saveAndSync(updatedProfile)
     localCache.appendLocalLog(
-      actionType = "CHECK_IN",
-      title = "Daily Cozy Check-In (Day $nextStreak)",
-      coinsDelta = coinsEarned,
-      xpDelta = xpEarned,
+      actionType = PetCareAction.FEED.wireName,
+      title = outcome.logTitle.take(80),
+      coinsDelta = outcome.coinsGained,
+      xpDelta = 0,
     )
-    Result.success(coinsEarned)
+    if (outcome.evolvedTo != null) {
+      localCache.appendLocalLog(
+        actionType = "EVOLVE",
+        title = "${s.name} evolved to ${outcome.evolvedTo!!.displayName}!",
+        coinsDelta = 0,
+        xpDelta = 0,
+      )
+    }
+    Result.success(outcome)
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
@@ -172,20 +231,17 @@ class LocalPetGateway(
     currentPet: PetProfile,
     gameName: String,
     coinsEarned: Int,
-    xpEarned: Int,
   ): Result<EvolutionStage?> = try {
+    val nowMillis = System.currentTimeMillis()
     val safeCoins = coinsEarned.coerceIn(0, 500)
-    val safeXp = xpEarned.coerceIn(0, 500)
-    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
-    val newXp = (snap.xp + safeXp).coerceAtMost(1_000_000)
+    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), nowMillis)
     val newCoins = (snap.coins + safeCoins).coerceAtMost(1_000_000)
     val newHappiness = (snap.happiness + 16).coerceAtMost(100)
-    val nextStage = EvolutionStage.stageForXp(newXp, snap.stage)
+    val nextStage = EvolutionStage.stageForAge(snap.ageDays(nowMillis), snap.stage)
     val evolvedTo = if (nextStage != snap.stage) nextStage else null
 
     val updated = currentPet.copy(
       stage = nextStage.name,
-      xp = newXp.toLong(),
       coins = newCoins.toLong(),
       happiness = newHappiness.toLong(),
       sleeping = false,
@@ -196,7 +252,7 @@ class LocalPetGateway(
       actionType = "MINI_GAME",
       title = "Played $gameName with ${snap.name}".take(80),
       coinsDelta = safeCoins,
-      xpDelta = safeXp,
+      xpDelta = 0,
     )
     if (evolvedTo != null) {
       localCache.appendLocalLog(
@@ -336,9 +392,36 @@ class LocalPetGateway(
     Result.failure(e)
   }
 
+  override fun observeHasResetPin(userId: String): Flow<Boolean> =
+    localCache.hasLocalResetPinFlow
+
+  override suspend fun saveResetPin(userId: String, pin: String): Result<Unit> = try {
+    val err = ResetPinCrypto.validateNewPin(pin, pin)
+    require(err == null) { err ?: "Invalid PIN." }
+    localCache.saveLocalResetPin(ResetPinCrypto.hashNewPin(pin))
+    Result.success(Unit)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
+  override suspend fun resetPetWithPin(userId: String, pin: String): Result<Unit> = try {
+    val stored = localCache.readLocalResetPinOrNull()
+      ?: return Result.failure(IllegalStateException("Set your secret PIN first before resetting."))
+    if (!ResetPinCrypto.verifyPin(pin, stored.saltHex, stored.hashHex)) {
+      return Result.failure(IllegalArgumentException("Incorrect PIN. Your pet was not reset."))
+    }
+    localCache.clearSnapshot()
+    localCache.setEggStartMillis(0L)
+    Result.success(Unit)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
   private suspend fun saveAndSync(profile: PetProfile) {
     localCache.saveLocalProfile(profile)
-    PocketPalWidgetUpdater.refresh(appContext)
-    WearBridge.pushPetSnapshot(appContext, profile.toSnapshot())
   }
 }

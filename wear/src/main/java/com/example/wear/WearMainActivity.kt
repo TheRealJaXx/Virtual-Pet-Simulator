@@ -59,6 +59,7 @@ import androidx.wear.compose.material.Vignette
 import androidx.wear.compose.material.VignettePosition
 import com.aistudio.pocketpal.shared.PetCareAction
 import com.aistudio.pocketpal.shared.PetSnapshot
+import com.aistudio.pocketpal.shared.PixelFoodOrPropSprite
 import com.aistudio.pocketpal.shared.PixelPetSprite
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.aistudio.pocketpal.shared.StatDecayEngine
@@ -105,7 +106,7 @@ private fun WearPetCompanionScreen() {
       val outcome = StatDecayEngine.applyCareAction(current, action, System.currentTimeMillis())
       cache.saveSnapshot(outcome.updated)
       bounce = true
-      statusToast = "${action.label}! +${outcome.xpGained} XP"
+      statusToast = "${action.label}!"
       sendWearMessage(context, WearSyncContract.PATH_CARE_ACTION, action.wireName.encodeToByteArray())
       delay(800L)
       bounce = false
@@ -148,7 +149,7 @@ private fun WearPetCompanionScreen() {
         item {
           Spacer(Modifier.height(6.dp))
           Text(
-            text = "${snapshot.name} • ${snapshot.mood.badgeText}",
+            text = "${snapshot.name} • ${snapshot.ageYears()}y • ${snapshot.mood.badgeText}",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = Color(0xFFFFF8EE),
@@ -165,11 +166,28 @@ private fun WearPetCompanionScreen() {
               .border(2.dp, Color(0xFFE06D53), RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center,
           ) {
-            PixelPetSprite(
-              snapshot = snapshot,
-              actionBounce = bounce,
-              modifier = Modifier.size(68.dp),
-            )
+            if (snapshot.poopPresent) {
+              Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                PixelPetSprite(
+                  snapshot = snapshot,
+                  actionBounce = bounce,
+                  modifier = Modifier.size(54.dp),
+                )
+                PixelFoodOrPropSprite(
+                  propId = "poop",
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+            } else {
+              PixelPetSprite(
+                snapshot = snapshot,
+                actionBounce = bounce,
+                modifier = Modifier.size(68.dp),
+              )
+            }
           }
         }
 

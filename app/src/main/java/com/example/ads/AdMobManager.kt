@@ -19,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,13 @@ import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private tailrec fun Context?.findActivity(): Activity? = when (this) {
   is Activity -> this
@@ -46,17 +54,42 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 object AdMobManager {
   private const val TAG = "AdMobManager"
-  private var initialized = false
+  private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val initLock = Any()
+  private var initDeferred: CompletableDeferred<Boolean>? = null
 
-  fun initialize(context: Context) {
-    if (initialized) return
-    initialized = true
-    try {
-      MobileAds.initialize(context.applicationContext) {
-        Log.d(TAG, "MobileAds initialized")
+  suspend fun ensureInitialized(context: Context): Boolean {
+    val existing = synchronized(initLock) {
+      val current = initDeferred
+      if (current != null) {
+        current to false
+      } else {
+        CompletableDeferred<Boolean>().also { initDeferred = it } to true
       }
-    } catch (e: Exception) {
-      Log.w(TAG, "MobileAds initialization skipped: ${e.message}")
+    }
+    val deferred = existing.first
+    val isStarter = existing.second
+    if (isStarter) {
+      val appCtx = context.applicationContext
+      initScope.launch {
+        try {
+          MobileAds.initialize(appCtx) {
+            Log.d(TAG, "MobileAds initialized")
+            deferred.complete(true)
+          }
+        } catch (e: CancellationException) {
+          deferred.complete(false)
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "MobileAds initialization skipped: ${e.message}")
+          deferred.complete(false)
+        }
+      }
+    }
+    return try {
+      deferred.await()
+    } catch (_: Exception) {
+      false
     }
   }
 }
@@ -66,10 +99,22 @@ fun CozyAdBanner(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val unitId = remember {
     BuildConfig.ADMOB_BANNER_AD_UNIT_ID.ifBlank { "ca-app-pub-3940256099942544/9214589741" }
   }
   var adLoaded by remember { mutableStateOf(false) }
+  var bannerView by remember { mutableStateOf<AdView?>(null) }
+  var isDisposed by remember { mutableStateOf(false) }
+
+  DisposableEffect(Unit) {
+    isDisposed = false
+    onDispose {
+      isDisposed = true
+      runCatching { bannerView?.destroy() }
+      bannerView = null
+    }
+  }
 
   Column(
     modifier = modifier
@@ -96,20 +141,35 @@ fun CozyAdBanner(
       }
       AndroidView(
         factory = { ctx ->
-          AdView(ctx).apply {
-            setAdSize(AdSize.BANNER)
-            adUnitId = unitId
-            adListener = object : AdListener() {
-              override fun onAdLoaded() {
-                adLoaded = true
-              }
+          runCatching {
+            AdView(ctx).apply {
+              setAdSize(AdSize.BANNER)
+              adUnitId = unitId
+              adListener = object : AdListener() {
+                override fun onAdLoaded() {
+                  adLoaded = true
+                }
 
-              override fun onAdFailedToLoad(error: LoadAdError) {
-                adLoaded = false
-                Log.d("AdMobBanner", "Banner ad not loaded: ${error.message}")
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                  adLoaded = false
+                  Log.d("AdMobBanner", "Banner ad not loaded: ${error.message}")
+                }
+              }
+            }.also { view ->
+              bannerView = view
+              scope.launch {
+                if (AdMobManager.ensureInitialized(ctx) && !isDisposed) {
+                  withContext(Dispatchers.Main) {
+                    if (!isDisposed) {
+                      runCatching { view.loadAd(AdRequest.Builder().build()) }
+                    }
+                  }
+                }
               }
             }
-            loadAd(AdRequest.Builder().build())
+          }.getOrElse { err ->
+            Log.w("AdMobBanner", "Banner view skipped: ${err.message}")
+            android.widget.Space(ctx)
           }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -118,7 +178,10 @@ fun CozyAdBanner(
   }
 }
 
-class RewardedAdController(private val context: Context) {
+class RewardedAdController(
+  private val context: Context,
+  private val scope: CoroutineScope,
+) {
   private var rewardedAd: RewardedAd? = null
   var isReady by mutableStateOf(false)
     private set
@@ -131,29 +194,43 @@ class RewardedAdController(private val context: Context) {
   fun preload() {
     if (isLoading || rewardedAd != null) return
     isLoading = true
-    try {
-      RewardedAd.load(
-        context.applicationContext,
-        unitId,
-        AdRequest.Builder().build(),
-        object : RewardedAdLoadCallback() {
-          override fun onAdLoaded(ad: RewardedAd) {
-            rewardedAd = ad
-            isReady = true
-            isLoading = false
-          }
+    val appCtx = context.applicationContext
+    scope.launch {
+      try {
+        val ready = AdMobManager.ensureInitialized(appCtx)
+        if (!ready) {
+          isLoading = false
+          isReady = false
+          return@launch
+        }
+        withContext(Dispatchers.Main) {
+          RewardedAd.load(
+            appCtx,
+            unitId,
+            AdRequest.Builder().build(),
+            object : RewardedAdLoadCallback() {
+              override fun onAdLoaded(ad: RewardedAd) {
+                rewardedAd = ad
+                isReady = true
+                isLoading = false
+              }
 
-          override fun onAdFailedToLoad(error: LoadAdError) {
-            rewardedAd = null
-            isReady = false
-            isLoading = false
-            Log.d("RewardedAd", "Failed to load rewarded ad: ${error.message}")
-          }
-        },
-      )
-    } catch (e: Exception) {
-      isLoading = false
-      isReady = false
+              override fun onAdFailedToLoad(error: LoadAdError) {
+                rewardedAd = null
+                isReady = false
+                isLoading = false
+                Log.d("RewardedAd", "Failed to load rewarded ad: ${error.message}")
+              }
+            },
+          )
+        }
+      } catch (e: CancellationException) {
+        isLoading = false
+        throw e
+      } catch (_: Exception) {
+        isLoading = false
+        isReady = false
+      }
     }
   }
 
@@ -191,7 +268,8 @@ class RewardedAdController(private val context: Context) {
 @Composable
 fun rememberRewardedAdController(): RewardedAdController {
   val context = LocalContext.current
-  val controller = remember(context) { RewardedAdController(context) }
+  val scope = rememberCoroutineScope()
+  val controller = remember(context, scope) { RewardedAdController(context, scope) }
   DisposableEffect(controller) {
     controller.preload()
     onDispose { }

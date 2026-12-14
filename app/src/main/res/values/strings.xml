@@ -1,14 +1,9 @@
 <resources>
     <string name="app_name">PocketPal</string>
-    <string name="widget_description">Glanceable PocketPal pet habitat and quick care actions.</string>
     <string name="sign_in_tagline">Cozy Retro Virtual Pet</string>
-    <string name="sign_in_subtitle">Raise, play, and care for your pixel companion across your phone, home screen widget, and Wear OS watch — 100% free to play.</string>
+    <string name="sign_in_subtitle" formatted="false">Adopt, raise, and care for your retro pixel companion right in your pocket — 100% free to play.</string>
     <string name="sign_in_google_cta">Sign in with Google</string>
     <string name="error_sign_in_cancelled">Sign-in was cancelled. Tap Sign in with Google when ready.</string>
-    <string name="nav_habitat">Habitat</string>
-    <string name="nav_arcade">Arcade</string>
-    <string name="nav_shop">Shop</string>
-    <string name="nav_journal">Journal</string>
     <string name="rewarded_ad_cta">Watch Ad (+25 Coins)</string>
     <string name="rewarded_ad_badge">Free Bonus • Test Ad Ready</string>
     <string name="continue_without_sign_in">Continue Without Sign-In (Test Mode)</string>

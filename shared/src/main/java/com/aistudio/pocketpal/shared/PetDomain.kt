@@ -3,6 +3,24 @@ package com.aistudio.pocketpal.shared
 import kotlin.math.max
 import kotlin.math.min
 
+enum class PetSpecies(
+  val displayName: String,
+  val defaultPalette: SpeciesPalette,
+) {
+  DOG("Dog", SpeciesPalette.CREAM_HONEY),
+  CAT("Cat", SpeciesPalette.BERRY_PEACH),
+  FISH("Fish", SpeciesPalette.SAGE_MOSS),
+  MOUSE("Mouse", SpeciesPalette.LAVENDER_MIST),
+  TURTLE("Turtle", SpeciesPalette.SAGE_MOSS),
+  BIRD("Bird", SpeciesPalette.CREAM_HONEY),
+  RABBIT("Rabbit", SpeciesPalette.BERRY_PEACH);
+
+  companion object {
+    fun fromNameOrDefault(raw: String?): PetSpecies =
+      entries.firstOrNull { it.name == raw } ?: CAT
+  }
+}
+
 enum class SpeciesPalette(
   val displayName: String,
   val bodyHex: Long,
@@ -53,12 +71,12 @@ enum class SpeciesPalette(
 enum class EvolutionStage(
   val displayName: String,
   val subtitle: String,
-  val xpThreshold: Int,
+  val ageThresholdDays: Int,
 ) {
-  EGG("Cozy Egg", "Tap or care to keep warm & hatch!", 0),
-  BABY("Sproutling", "Curious little pocket buddy", 20),
-  TEEN("Hopper", "Playful & full of bounces", 120),
-  ADULT("Guardian", "Wise, cozy pixel companion", 320);
+  EGG("Cozy Egg", "Warm your egg to hatch!", 0),
+  BABY("Baby", "Curious pocket buddy", 0),
+  TEEN("Teen", "Playful & lively companion", 7),
+  ADULT("Adult", "Wise cozy companion", 11);
 
   fun nextStage(): EvolutionStage? = when (this) {
     EGG -> BABY
@@ -68,35 +86,140 @@ enum class EvolutionStage(
   }
 
   companion object {
+    const val TEEN_AGE_DAYS = 7
+    const val ADULT_AGE_DAYS = 11
+
     fun fromNameOrDefault(raw: String?): EvolutionStage =
       entries.firstOrNull { it.name == raw } ?: EGG
 
-    fun stageForXp(xp: Int, currentStage: EvolutionStage): EvolutionStage {
-      if (currentStage == EGG && xp < BABY.xpThreshold) return EGG
-      return when {
-        xp >= ADULT.xpThreshold -> ADULT
-        xp >= TEEN.xpThreshold -> TEEN
-        xp >= BABY.xpThreshold -> BABY
-        else -> currentStage
+    fun stageForAge(ageDays: Int, currentStage: EvolutionStage): EvolutionStage {
+      if (currentStage == EGG) return EGG
+      val ageBased = when {
+        ageDays >= ADULT_AGE_DAYS -> ADULT
+        ageDays >= TEEN_AGE_DAYS -> TEEN
+        else -> BABY
       }
+      return if (ageBased.ordinal > currentStage.ordinal) ageBased else currentStage
     }
   }
 }
 
+enum class TamagotchiSelection(val label: String) {
+  FEEDING("Feeding"),
+  LIGHT("Light"),
+  PLAYING("Playing"),
+  EDUCATION("Education"),
+  MUSIC("Music"),
+  HEALTH("Health"),
+  CLEANUP("Cleanup"),
+  STATS("Stats"),
+  SHOP("Shop");
+
+  companion object {
+    val topSlots: List<TamagotchiSelection?> = listOf(FEEDING, LIGHT, PLAYING, EDUCATION, MUSIC)
+    val bottomSlots: List<TamagotchiSelection?> = listOf(HEALTH, CLEANUP, STATS, SHOP, null)
+    val orderedUsable: List<TamagotchiSelection> = (topSlots + bottomSlots).filterNotNull()
+  }
+}
+
+enum class FoodCategory(val label: String) {
+  SNACKS("Snacks"),
+  DRINKS("Drinks"),
+}
+
+data class FoodItem(
+  val id: String,
+  val name: String,
+  val category: FoodCategory,
+  val hungerGain: Int,
+  val happinessGain: Int,
+  val energyGain: Int = 0,
+  val healthGain: Int = 0,
+  val previewColorHex: Long,
+)
+
+object FoodCatalog {
+  val items: List<FoodItem> = listOf(
+    FoodItem(
+      id = "chicken",
+      name = "Chicken",
+      category = FoodCategory.SNACKS,
+      hungerGain = 30,
+      happinessGain = 10,
+      energyGain = 4,
+      previewColorHex = 0xFFD9823B,
+    ),
+    FoodItem(
+      id = "rice_ball",
+      name = "Rice Ball",
+      category = FoodCategory.SNACKS,
+      hungerGain = 24,
+      happinessGain = 6,
+      energyGain = 4,
+      previewColorHex = 0xFFF5F1E6,
+    ),
+    FoodItem(
+      id = "berry_tart",
+      name = "Berry Tart",
+      category = FoodCategory.SNACKS,
+      hungerGain = 18,
+      happinessGain = 16,
+      previewColorHex = 0xFFE06D53,
+    ),
+    FoodItem(
+      id = "warm_milk",
+      name = "Warm Milk",
+      category = FoodCategory.DRINKS,
+      hungerGain = 16,
+      happinessGain = 8,
+      energyGain = 14,
+      previewColorHex = 0xFFFFFBF2,
+    ),
+    FoodItem(
+      id = "berry_juice",
+      name = "Berry Juice",
+      category = FoodCategory.DRINKS,
+      hungerGain = 12,
+      happinessGain = 18,
+      energyGain = 6,
+      previewColorHex = 0xFFE85D75,
+    ),
+    FoodItem(
+      id = "herbal_tea",
+      name = "Herbal Tea",
+      category = FoodCategory.DRINKS,
+      hungerGain = 10,
+      happinessGain = 8,
+      energyGain = 10,
+      healthGain = 14,
+      previewColorHex = 0xFF66A87A,
+    ),
+  )
+
+  fun forCategory(category: FoodCategory): List<FoodItem> =
+    items.filter { it.category == category }
+
+  fun findById(id: String): FoodItem? = items.firstOrNull { it.id == id }
+}
+
 enum class PetMood(val label: String, val badgeText: String) {
   SLEEPING("Snoozing", "Zzz"),
+  UNWELL("Sick!", "Needs Meds"),
+  MESSY("Poop Mess", "Needs Clean"),
+  HUNGRY("Peckish", "Hungry"),
+  TIRED("Sleepy", "Tired"),
   ECSTATIC("Thriving", "Joyful"),
   HAPPY("Cozy", "Happy"),
   CHILL("Calm", "Okay"),
-  HUNGRY("Peckish", "Hungry"),
-  MESSY("Scruffy", "Needs Bath"),
-  TIRED("Sleepy", "Tired"),
 }
 
 enum class PetCareAction(val wireName: String, val label: String) {
   FEED("FEED", "Feed"),
-  CLEAN("CLEAN", "Clean"),
+  CLEAN("CLEAN", "Cleanup"),
   PLAY("PLAY", "Play"),
+  EDUCATION("EDUCATION", "Study"),
+  MUSIC("MUSIC", "Music"),
+  HEALTH("HEALTH", "Health"),
   SLEEP("SLEEP", "Sleep"),
   WAKE("WAKE", "Wake");
 
@@ -219,44 +342,90 @@ object RoomThemeCatalog {
 
 data class PetSnapshot(
   val name: String = "Mochi",
+  val species: PetSpecies = PetSpecies.CAT,
   val speciesPalette: SpeciesPalette = SpeciesPalette.SAGE_MOSS,
   val stage: EvolutionStage = EvolutionStage.EGG,
   val xp: Int = 0,
   val coins: Int = 50,
-  val hunger: Int = 85,
+  val hunger: Int = 75,
   val hygiene: Int = 90,
   val energy: Int = 85,
   val happiness: Int = 85,
+  val health: Int = 95,
+  val education: Int = 50,
+  val music: Int = 50,
   val sleeping: Boolean = false,
+  val poopPresent: Boolean = false,
+  val poopCreatedAtMillis: Long = 0L,
+  val lastPoopAtMillis: Long = 0L,
+  val lowHungerSinceMillis: Long = 0L,
+  val sick: Boolean = false,
   val equippedAccessoryId: String = "",
   val equippedThemeId: String = "COTTAGE_DAY",
   val checkInStreak: Int = 0,
   val lastCheckInEpochDay: Int = 0,
+  val createdAtMillis: Long = 0L,
   val updatedAtMillis: Long = 0L,
 ) {
   val mood: PetMood
     get() = when {
       sleeping -> PetMood.SLEEPING
-      hunger < 30 -> PetMood.HUNGRY
-      hygiene < 30 -> PetMood.MESSY
+      sick || health < 35 -> PetMood.UNWELL
+      poopPresent || hygiene < 35 -> PetMood.MESSY
+      hunger < 40 -> PetMood.HUNGRY
       energy < 25 -> PetMood.TIRED
-      hunger >= 75 && hygiene >= 75 && energy >= 70 && happiness >= 80 -> PetMood.ECSTATIC
+      hunger >= 75 && hygiene >= 75 && energy >= 70 && happiness >= 80 && health >= 70 -> PetMood.ECSTATIC
       (hunger + hygiene + energy + happiness) / 4 >= 55 -> PetMood.HAPPY
       else -> PetMood.CHILL
     }
 
-  val nextStageXpProgress: Float
-    get() {
-      val next = stage.nextStage() ?: return 1f
-      val start = stage.xpThreshold
-      val span = (next.xpThreshold - start).coerceAtLeast(1)
-      return ((xp - start).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+  fun ageDays(nowMillis: Long = System.currentTimeMillis()): Int {
+    if (createdAtMillis <= 0L || nowMillis <= createdAtMillis) return 0
+    return ((nowMillis - createdAtMillis) / MILLIS_PER_DAY).toInt().coerceAtLeast(0)
+  }
+
+  fun ageYears(nowMillis: Long = System.currentTimeMillis()): Int = ageDays(nowMillis)
+
+  fun needRefusalReason(selection: TamagotchiSelection): String? {
+    if (stage == EvolutionStage.EGG &&
+      selection != TamagotchiSelection.SHOP &&
+      selection != TamagotchiSelection.STATS
+    ) {
+      return "$name is still hatching!"
     }
+    if (sleeping &&
+      selection != TamagotchiSelection.LIGHT &&
+      selection != TamagotchiSelection.SHOP &&
+      selection != TamagotchiSelection.STATS
+    ) {
+      return "$name is sleeping!"
+    }
+    return when (selection) {
+      TamagotchiSelection.FEEDING -> if (hunger >= 90) "$name isn't hungry!" else null
+      TamagotchiSelection.CLEANUP -> if (!poopPresent) "No poop to clean!" else null
+      TamagotchiSelection.HEALTH -> if (!sick) "$name isn't sick!" else null
+      TamagotchiSelection.EDUCATION -> if (education >= 95) "$name studied enough!" else null
+      TamagotchiSelection.MUSIC -> if (music >= 95) "$name had enough music!" else null
+      TamagotchiSelection.LIGHT,
+      TamagotchiSelection.PLAYING,
+      TamagotchiSelection.SHOP,
+      TamagotchiSelection.STATS -> null
+    }
+  }
+
+  companion object {
+    const val MILLIS_PER_DAY = 86_400_000L
+    const val POOP_SICK_DELAY_MILLIS = 20L * 60_000L
+    const val LOW_HUNGER_SICK_DELAY_MILLIS = 3L * 3_600_000L
+    const val EGG_WAIT_MILLIS = 10_000L
+    const val EGG_HATCH_ANIM_MILLIS = 5_000L
+    const val EGG_EXPLOSION_MILLIS = 1_200L
+    const val EGG_TOTAL_HATCH_MILLIS = EGG_WAIT_MILLIS + EGG_HATCH_ANIM_MILLIS + EGG_EXPLOSION_MILLIS
+  }
 }
 
 data class CareActionOutcome(
   val updated: PetSnapshot,
-  val xpGained: Int,
   val coinsGained: Int,
   val evolvedTo: EvolutionStage?,
   val logTitle: String,
@@ -264,38 +433,156 @@ data class CareActionOutcome(
 
 object StatDecayEngine {
   /**
-   * Applies gentle, cozy time-based stat decay (or energy regeneration while sleeping)
-   * using elapsed minutes since the pet was last updated.
+   * Applies elapsed stat decay, 1-year-per-day aging/evolution, 3–5x/day poop spawning,
+   * and sickness triggers (poop > 20m or hunger < 40% for 3 hours).
    */
   fun applyElapsedDecay(snapshot: PetSnapshot, nowMillis: Long): PetSnapshot {
-    if (snapshot.updatedAtMillis <= 0L || nowMillis <= snapshot.updatedAtMillis) {
+    val ageDays = snapshot.ageDays(nowMillis)
+    val agedStage = EvolutionStage.stageForAge(ageDays, snapshot.stage)
+    if (agedStage == EvolutionStage.EGG) {
       return snapshot
     }
-    val elapsedMinutes = ((nowMillis - snapshot.updatedAtMillis) / 60_000L).toInt()
-    if (elapsedMinutes < 5) return snapshot
 
-    // Capped so returning after several days feels gentle rather than punishing
-    val effectiveHours = min(elapsedMinutes / 60f, 24f)
-    if (snapshot.stage == EvolutionStage.EGG) {
-      return snapshot.copy(updatedAtMillis = nowMillis)
+    val updatedAt = snapshot.updatedAtMillis
+    val elapsedMinutes = if (updatedAt > 0L && nowMillis > updatedAt) {
+      ((nowMillis - updatedAt) / 60_000L).toInt()
+    } else {
+      0
     }
 
-    val hungerDrop = (effectiveHours * 3.5f).toInt()
-    val hygieneDrop = (effectiveHours * 2.5f).toInt()
-    val happinessDrop = (effectiveHours * 2.5f).toInt()
-    val newEnergy = if (snapshot.sleeping) {
-      min(100, snapshot.energy + (effectiveHours * 18f).toInt())
+    val effectiveHours = min(elapsedMinutes / 60f, 24f)
+    val hungerDrop = if (elapsedMinutes >= 5) (effectiveHours * 3.5f).toInt() else 0
+    val hygieneDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
+    val happinessDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
+
+    val newHunger = max(10, snapshot.hunger - hungerDrop)
+    val newHygiene = max(10, snapshot.hygiene - hygieneDrop)
+    val newEnergy = if (elapsedMinutes >= 5) {
+      if (snapshot.sleeping) {
+        min(100, snapshot.energy + (effectiveHours * 18f).toInt())
+      } else {
+        max(10, snapshot.energy - (effectiveHours * 3f).toInt())
+      }
     } else {
-      max(10, snapshot.energy - (effectiveHours * 3f).toInt())
+      snapshot.energy
+    }
+    val newHappiness = max(15, snapshot.happiness - happinessDrop)
+
+    // Schedule poop roughly 3-5 times per day (every 4.8h to 7.2h while awake)
+    var newPoopPresent = snapshot.poopPresent
+    var newPoopCreatedAt = snapshot.poopCreatedAtMillis
+    var newLastPoopAt = snapshot.lastPoopAtMillis
+    if (!newPoopPresent && !snapshot.sleeping) {
+      val anchor = snapshot.lastPoopAtMillis.takeIf { it > 0L }
+        ?: snapshot.createdAtMillis.takeIf { it > 0L }
+        ?: updatedAt.takeIf { it > 0L }
+        ?: nowMillis
+      val jitterMinutes = ((anchor / 60_000L + snapshot.hunger + snapshot.energy) % 145L).toInt().coerceAtLeast(0)
+      val intervalMillis = (288L + jitterMinutes) * 60_000L
+      if (nowMillis - anchor >= intervalMillis) {
+        newPoopPresent = true
+        newPoopCreatedAt = (anchor + intervalMillis).coerceAtMost(nowMillis)
+        newLastPoopAt = newPoopCreatedAt
+      }
+    }
+
+    // Track hunger < 40% duration
+    val newLowHungerSince = when {
+      newHunger >= 40 -> 0L
+      snapshot.lowHungerSinceMillis > 0L -> snapshot.lowHungerSinceMillis
+      snapshot.hunger < 40 -> updatedAt.takeIf { it > 0L } ?: nowMillis
+      updatedAt > 0L && snapshot.hunger > newHunger -> {
+        val fraction = ((snapshot.hunger - 39).toFloat() / (snapshot.hunger - newHunger).toFloat()).coerceIn(0f, 1f)
+        updatedAt + ((nowMillis - updatedAt) * fraction).toLong()
+      }
+      else -> nowMillis
+    }
+
+    // Trigger sickness if poop sat > 20m OR hunger stayed < 40% for 3h
+    val sickFromPoop = newPoopPresent && newPoopCreatedAt > 0L &&
+      (nowMillis - newPoopCreatedAt) >= PetSnapshot.POOP_SICK_DELAY_MILLIS
+    val sickFromHunger = newHunger < 40 && newLowHungerSince > 0L &&
+      (nowMillis - newLowHungerSince) >= PetSnapshot.LOW_HUNGER_SICK_DELAY_MILLIS
+    val newSick = snapshot.sick || sickFromPoop || sickFromHunger
+
+    val healthDrop = if (newSick && !snapshot.sick) 45 else if (newSick && elapsedMinutes >= 5) (effectiveHours * 3f).toInt() else 0
+    val newHealth = if (newSick) {
+      min(45, max(15, snapshot.health - healthDrop))
+    } else {
+      snapshot.health
     }
 
     return snapshot.copy(
-      hunger = max(10, snapshot.hunger - hungerDrop),
-      hygiene = max(10, snapshot.hygiene - hygieneDrop),
+      stage = agedStage,
+      hunger = newHunger,
+      hygiene = newHygiene,
       energy = newEnergy,
-      happiness = max(15, snapshot.happiness - happinessDrop),
-      sleeping = if (snapshot.sleeping && newEnergy >= 100) false else snapshot.sleeping,
+      happiness = newHappiness,
+      health = newHealth,
+      poopPresent = newPoopPresent,
+      poopCreatedAtMillis = newPoopCreatedAt,
+      lastPoopAtMillis = newLastPoopAt,
+      lowHungerSinceMillis = newLowHungerSince,
+      sick = newSick,
+      sleeping = snapshot.sleeping,
+      updatedAtMillis = if (elapsedMinutes >= 5) nowMillis else snapshot.updatedAtMillis,
+    )
+  }
+
+  fun completeEggHatch(
+    snapshot: PetSnapshot,
+    nowMillis: Long,
+  ): CareActionOutcome {
+    val baby = snapshot.copy(
+      stage = EvolutionStage.BABY,
+      hunger = 80,
+      hygiene = 95,
+      energy = 90,
+      happiness = 95,
+      health = 100,
+      poopPresent = false,
+      poopCreatedAtMillis = 0L,
+      lastPoopAtMillis = nowMillis,
+      lowHungerSinceMillis = 0L,
+      sick = false,
+      sleeping = false,
       updatedAtMillis = nowMillis,
+    )
+    return CareActionOutcome(
+      updated = baby,
+      coinsGained = 0,
+      evolvedTo = null,
+      logTitle = "${snapshot.name} the ${snapshot.species.displayName} hatched!",
+    )
+  }
+
+  fun applyFoodItem(
+    snapshot: PetSnapshot,
+    food: FoodItem,
+    nowMillis: Long,
+  ): CareActionOutcome {
+    val base = applyElapsedDecay(snapshot, nowMillis)
+    val nextHunger = min(100, base.hunger + food.hungerGain)
+    val next = base.copy(
+      hunger = nextHunger,
+      happiness = min(100, base.happiness + food.happinessGain),
+      energy = min(100, base.energy + food.energyGain),
+      health = if (base.sick) base.health else min(100, base.health + food.healthGain),
+      lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
+      sleeping = false,
+    )
+    val nextStage = EvolutionStage.stageForAge(next.ageDays(nowMillis), next.stage)
+    val evolvedTo = if (nextStage != snapshot.stage) nextStage else null
+    val verb = if (food.category == FoodCategory.DRINKS) "Served" else "Fed"
+    val finalSnapshot = next.copy(
+      stage = nextStage,
+      updatedAtMillis = nowMillis,
+    )
+    return CareActionOutcome(
+      updated = finalSnapshot,
+      coinsGained = 0,
+      evolvedTo = evolvedTo,
+      logTitle = "$verb ${base.name} ${food.name}",
     )
   }
 
@@ -305,93 +592,99 @@ object StatDecayEngine {
     nowMillis: Long,
   ): CareActionOutcome {
     val base = applyElapsedDecay(snapshot, nowMillis)
-    var xpDelta = 0
-    var coinDelta = 0
     var next = base
     var title = ""
 
     when (action) {
       PetCareAction.FEED -> {
-        xpDelta = if (base.stage == EvolutionStage.EGG) 10 else 14
-        coinDelta = 5
+        val nextHunger = min(100, base.hunger + 26)
         next = base.copy(
-          hunger = min(100, base.hunger + 26),
+          hunger = nextHunger,
           happiness = min(100, base.happiness + 8),
+          lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
           sleeping = false,
         )
-        title = if (base.stage == EvolutionStage.EGG) {
-          "Warmed ${base.name}'s egg gently"
-        } else {
-          "Fed ${base.name} a warm berry biscuit"
-        }
+        title = "Fed ${base.name} a tasty snack"
       }
 
       PetCareAction.CLEAN -> {
-        xpDelta = 12
-        coinDelta = 5
         next = base.copy(
-          hygiene = min(100, base.hygiene + 32),
-          happiness = min(100, base.happiness + 6),
+          hygiene = 100,
+          happiness = min(100, base.happiness + 10),
+          poopPresent = false,
+          poopCreatedAtMillis = 0L,
           sleeping = false,
         )
-        title = "Brushed & bubbled ${base.name} clean"
+        title = "Mopped up & cleaned ${base.name}'s room"
       }
 
       PetCareAction.PLAY -> {
-        xpDelta = if (base.stage == EvolutionStage.EGG) 10 else 18
-        coinDelta = 8
-        val energyCost = if (base.stage == EvolutionStage.EGG) 0 else 8
         next = base.copy(
-          happiness = min(100, base.happiness + 24),
-          energy = max(0, base.energy - energyCost),
+          happiness = min(100, base.happiness + 20),
+          energy = max(0, base.energy - 8),
           hunger = max(0, base.hunger - 4),
           sleeping = false,
         )
-        title = if (base.stage == EvolutionStage.EGG) {
-          "Rocked ${base.name}'s egg playfully"
-        } else {
-          "Played cozy bounce with ${base.name}"
-        }
+        title = "Played with ${base.name}"
+      }
+
+      PetCareAction.EDUCATION -> {
+        next = base.copy(
+          education = min(100, base.education + 20),
+          happiness = min(100, base.happiness + 6),
+          energy = max(0, base.energy - 6),
+          sleeping = false,
+        )
+        title = "Studied pocket lessons with ${base.name}"
+      }
+
+      PetCareAction.MUSIC -> {
+        next = base.copy(
+          music = min(100, base.music + 20),
+          happiness = min(100, base.happiness + 15),
+          energy = max(0, base.energy - 4),
+          sleeping = false,
+        )
+        title = "Sang & jammed with ${base.name}"
+      }
+
+      PetCareAction.HEALTH -> {
+        next = base.copy(
+          health = 100,
+          sick = false,
+          energy = min(100, base.energy + 10),
+          sleeping = false,
+        )
+        title = "Gave ${base.name} a healing injection"
       }
 
       PetCareAction.SLEEP -> {
-        xpDelta = 8
-        coinDelta = 4
         next = base.copy(
           sleeping = true,
-          energy = min(100, base.energy + 25),
         )
         title = "${base.name} tucked in for a cozy nap"
       }
 
       PetCareAction.WAKE -> {
-        xpDelta = 6
-        coinDelta = 2
         next = base.copy(
           sleeping = false,
-          energy = min(100, base.energy + 15),
-          happiness = min(100, base.happiness + 8),
+          happiness = min(100, base.happiness + 6),
         )
         title = "${base.name} woke up refreshed!"
       }
     }
 
-    val newXp = (next.xp + xpDelta).coerceAtMost(1_000_000)
-    val newCoins = (next.coins + coinDelta).coerceAtMost(1_000_000)
-    val nextStage = EvolutionStage.stageForXp(newXp, next.stage)
-    val evolvedTo = if (nextStage != next.stage) nextStage else null
+    val nextStage = EvolutionStage.stageForAge(next.ageDays(nowMillis), next.stage)
+    val evolvedTo = if (nextStage != snapshot.stage) nextStage else null
 
     val finalSnapshot = next.copy(
-      xp = newXp,
-      coins = newCoins,
       stage = nextStage,
       updatedAtMillis = nowMillis,
     )
 
     return CareActionOutcome(
       updated = finalSnapshot,
-      xpGained = xpDelta,
-      coinsGained = coinDelta,
+      coinsGained = 0,
       evolvedTo = evolvedTo,
       logTitle = title,
     )

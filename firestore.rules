@@ -34,6 +34,10 @@ service cloud.firestore {
       return palette in ['SAGE_MOSS', 'BERRY_PEACH', 'CREAM_HONEY', 'LAVENDER_MIST'];
     }
 
+    function isValidSpecies(species) {
+      return species in ['DOG', 'CAT', 'FISH', 'MOUSE', 'TURTLE', 'BIRD', 'RABBIT'];
+    }
+
     function isValidStage(stage) {
       return stage in ['EGG', 'BABY', 'TEEN', 'ADULT'];
     }
@@ -65,13 +69,22 @@ service cloud.firestore {
              data.unlockedThemes.size() <= 10 &&
              (data.unlockedThemes.size() == 0 || data.unlockedThemes[0] is string) &&
              data.checkInStreak is int && data.checkInStreak >= 0 && data.checkInStreak <= 10000 &&
-             data.lastCheckInEpochDay is int && data.lastCheckInEpochDay >= 0 && data.lastCheckInEpochDay <= 100000;
+             data.lastCheckInEpochDay is int && data.lastCheckInEpochDay >= 0 && data.lastCheckInEpochDay <= 100000 &&
+             (!('health' in data) || isStatInt(data.health)) &&
+             (!('education' in data) || isStatInt(data.education)) &&
+             (!('music' in data) || isStatInt(data.music)) &&
+             (!('poopPresent' in data) || data.poopPresent is bool) &&
+             (!('poopCreatedAtMillis' in data) || (data.poopCreatedAtMillis is int && data.poopCreatedAtMillis >= 0)) &&
+             (!('lastPoopAtMillis' in data) || (data.lastPoopAtMillis is int && data.lastPoopAtMillis >= 0)) &&
+             (!('lowHungerSinceMillis' in data) || (data.lowHungerSinceMillis is int && data.lowHungerSinceMillis >= 0)) &&
+             (!('sick' in data) || data.sick is bool) &&
+             (!('species' in data) || isValidSpecies(data.species));
     }
 
     function isValidActionType(actionType) {
       return actionType in [
-        'HATCH', 'FEED', 'CLEAN', 'PLAY', 'SLEEP', 'WAKE',
-        'CHECK_IN', 'MINI_GAME', 'REWARD_AD', 'SHOP_BUY', 'EVOLVE'
+        'HATCH', 'FEED', 'CLEAN', 'PLAY', 'EDUCATION', 'MUSIC', 'HEALTH',
+        'SLEEP', 'WAKE', 'CHECK_IN', 'MINI_GAME', 'REWARD_AD', 'SHOP_BUY', 'EVOLVE'
       ];
     }
 
@@ -100,14 +113,18 @@ service cloud.firestore {
                          'equippedAccessoryId', 'unlockedAccessories',
                          'equippedThemeId', 'unlockedThemes',
                          'checkInStreak', 'lastCheckInEpochDay',
+                         'health', 'education', 'music',
+                         'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'name', 'speciesPalette', 'stage', 'xp', 'coins',
+                         'userId', 'name', 'species', 'speciesPalette', 'stage', 'xp', 'coins',
                          'hunger', 'hygiene', 'energy', 'happiness', 'sleeping',
                          'equippedAccessoryId', 'unlockedAccessories',
                          'equippedThemeId', 'unlockedThemes',
                          'checkInStreak', 'lastCheckInEpochDay',
+                         'health', 'education', 'music',
+                         'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
@@ -124,11 +141,13 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'name', 'speciesPalette', 'stage', 'xp', 'coins',
+                         'name', 'species', 'speciesPalette', 'stage', 'xp', 'coins',
                          'hunger', 'hygiene', 'energy', 'happiness', 'sleeping',
                          'equippedAccessoryId', 'unlockedAccessories',
                          'equippedThemeId', 'unlockedThemes',
                          'checkInStreak', 'lastCheckInEpochDay',
+                         'health', 'education', 'music',
+                         'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
                          'updatedAt'
                        ]);
 
@@ -154,6 +173,26 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && settingId == 'security';
+      allow list: if false;
+
+      allow create, update: if isOwner(userId) &&
+                               settingId == 'security' &&
+                               incoming().keys().hasAll(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
+                               incoming().userId == request.auth.uid &&
+                               incoming().saltHex is string &&
+                               incoming().saltHex.size() >= 16 &&
+                               incoming().saltHex.size() <= 64 &&
+                               incoming().hashHex is string &&
+                               incoming().hashHex.size() == 64 &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+
+      allow delete: if isOwner(userId) && settingId == 'security';
     }
   }
 }

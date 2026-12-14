@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.PetSnapshot
+import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.SpeciesPalette
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
@@ -16,15 +17,24 @@ data class PetProfile(
   @DocumentId val docId: String = "",
   val userId: String = "",
   val name: String = "Mochi",
+  val species: String = PetSpecies.CAT.name,
   val speciesPalette: String = SpeciesPalette.SAGE_MOSS.name,
   val stage: String = EvolutionStage.EGG.name,
   val xp: Long = 0L,
   val coins: Long = 50L,
-  val hunger: Long = 85L,
+  val hunger: Long = 75L,
   val hygiene: Long = 90L,
   val energy: Long = 85L,
   val happiness: Long = 85L,
+  val health: Long = 95L,
+  val education: Long = 50L,
+  val music: Long = 50L,
   val sleeping: Boolean = false,
+  val poopPresent: Boolean = false,
+  val poopCreatedAtMillis: Long = 0L,
+  val lastPoopAtMillis: Long = 0L,
+  val lowHungerSinceMillis: Long = 0L,
+  val sick: Boolean = false,
   val equippedAccessoryId: String = "",
   val unlockedAccessories: List<String> = emptyList(),
   val equippedThemeId: String = "COTTAGE_DAY",
@@ -35,9 +45,12 @@ data class PetProfile(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun toSnapshot(): PetSnapshot {
-    val updatedMillis = updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+    val now = System.currentTimeMillis()
+    val createdMillis = createdAt?.toDate()?.time ?: now
+    val updatedMillis = updatedAt?.toDate()?.time ?: now
     return PetSnapshot(
       name = name.ifBlank { "Mochi" },
+      species = PetSpecies.fromNameOrDefault(species),
       speciesPalette = SpeciesPalette.fromNameOrDefault(speciesPalette),
       stage = EvolutionStage.fromNameOrDefault(stage),
       xp = xp.toInt().coerceIn(0, 1_000_000),
@@ -46,11 +59,20 @@ data class PetProfile(
       hygiene = hygiene.toInt().coerceIn(0, 100),
       energy = energy.toInt().coerceIn(0, 100),
       happiness = happiness.toInt().coerceIn(0, 100),
+      health = health.toInt().coerceIn(0, 100),
+      education = education.toInt().coerceIn(0, 100),
+      music = music.toInt().coerceIn(0, 100),
       sleeping = sleeping,
+      poopPresent = poopPresent,
+      poopCreatedAtMillis = poopCreatedAtMillis.coerceAtLeast(0L),
+      lastPoopAtMillis = lastPoopAtMillis.coerceAtLeast(0L),
+      lowHungerSinceMillis = lowHungerSinceMillis.coerceAtLeast(0L),
+      sick = sick,
       equippedAccessoryId = equippedAccessoryId,
       equippedThemeId = equippedThemeId.ifBlank { "COTTAGE_DAY" },
       checkInStreak = checkInStreak.toInt().coerceAtLeast(0),
       lastCheckInEpochDay = lastCheckInEpochDay.toInt().coerceAtLeast(0),
+      createdAtMillis = createdMillis,
       updatedAtMillis = updatedMillis,
     )
   }
@@ -58,6 +80,7 @@ data class PetProfile(
   fun toCreateMap(): Map<String, Any> = mapOf(
     "userId" to userId,
     "name" to name.trim().take(20).ifBlank { "Mochi" },
+    "species" to PetSpecies.fromNameOrDefault(species).name,
     "speciesPalette" to SpeciesPalette.fromNameOrDefault(speciesPalette).name,
     "stage" to EvolutionStage.fromNameOrDefault(stage).name,
     "xp" to xp.coerceIn(0L, 1_000_000L),
@@ -66,7 +89,15 @@ data class PetProfile(
     "hygiene" to hygiene.coerceIn(0L, 100L),
     "energy" to energy.coerceIn(0L, 100L),
     "happiness" to happiness.coerceIn(0L, 100L),
+    "health" to health.coerceIn(0L, 100L),
+    "education" to education.coerceIn(0L, 100L),
+    "music" to music.coerceIn(0L, 100L),
     "sleeping" to sleeping,
+    "poopPresent" to poopPresent,
+    "poopCreatedAtMillis" to poopCreatedAtMillis.coerceAtLeast(0L),
+    "lastPoopAtMillis" to lastPoopAtMillis.coerceAtLeast(0L),
+    "lowHungerSinceMillis" to lowHungerSinceMillis.coerceAtLeast(0L),
+    "sick" to sick,
     "equippedAccessoryId" to equippedAccessoryId.take(40),
     "unlockedAccessories" to unlockedAccessories.take(30),
     "equippedThemeId" to equippedThemeId.ifBlank { "COTTAGE_DAY" }.take(40),

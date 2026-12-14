@@ -33,9 +33,18 @@ class WearPetCache(private val context: Context) {
     val HYGIENE = intPreferencesKey(WearSyncContract.KEY_HYGIENE)
     val ENERGY = intPreferencesKey(WearSyncContract.KEY_ENERGY)
     val HAPPINESS = intPreferencesKey(WearSyncContract.KEY_HAPPINESS)
+    val HEALTH = intPreferencesKey(WearSyncContract.KEY_HEALTH)
+    val EDUCATION = intPreferencesKey(WearSyncContract.KEY_EDUCATION)
+    val MUSIC = intPreferencesKey(WearSyncContract.KEY_MUSIC)
     val SLEEPING = booleanPreferencesKey(WearSyncContract.KEY_SLEEPING)
+    val POOP_PRESENT = booleanPreferencesKey(WearSyncContract.KEY_POOP_PRESENT)
+    val POOP_CREATED_AT = longPreferencesKey(WearSyncContract.KEY_POOP_CREATED_AT)
+    val LAST_POOP_AT = longPreferencesKey(WearSyncContract.KEY_LAST_POOP_AT)
+    val LOW_HUNGER_SINCE = longPreferencesKey(WearSyncContract.KEY_LOW_HUNGER_SINCE)
+    val SICK = booleanPreferencesKey(WearSyncContract.KEY_SICK)
     val ACCESSORY = stringPreferencesKey(WearSyncContract.KEY_ACCESSORY)
     val THEME = stringPreferencesKey(WearSyncContract.KEY_THEME)
+    val CREATED_AT = longPreferencesKey(WearSyncContract.KEY_CREATED_AT)
     val UPDATED_AT = longPreferencesKey(WearSyncContract.KEY_UPDATED_AT)
   }
 
@@ -46,13 +55,22 @@ class WearPetCache(private val context: Context) {
       stage = EvolutionStage.fromNameOrDefault(prefs[Keys.STAGE]),
       xp = prefs[Keys.XP] ?: 20,
       coins = prefs[Keys.COINS] ?: 50,
-      hunger = prefs[Keys.HUNGER] ?: 85,
+      hunger = prefs[Keys.HUNGER] ?: 75,
       hygiene = prefs[Keys.HYGIENE] ?: 90,
       energy = prefs[Keys.ENERGY] ?: 85,
       happiness = prefs[Keys.HAPPINESS] ?: 85,
+      health = prefs[Keys.HEALTH] ?: 95,
+      education = prefs[Keys.EDUCATION] ?: 50,
+      music = prefs[Keys.MUSIC] ?: 50,
       sleeping = prefs[Keys.SLEEPING] ?: false,
+      poopPresent = prefs[Keys.POOP_PRESENT] ?: false,
+      poopCreatedAtMillis = prefs[Keys.POOP_CREATED_AT] ?: 0L,
+      lastPoopAtMillis = prefs[Keys.LAST_POOP_AT] ?: 0L,
+      lowHungerSinceMillis = prefs[Keys.LOW_HUNGER_SINCE] ?: 0L,
+      sick = prefs[Keys.SICK] ?: false,
       equippedAccessoryId = prefs[Keys.ACCESSORY] ?: "",
       equippedThemeId = prefs[Keys.THEME] ?: "COTTAGE_DAY",
+      createdAtMillis = prefs[Keys.CREATED_AT] ?: 0L,
       updatedAtMillis = prefs[Keys.UPDATED_AT] ?: 0L,
     )
   }
@@ -69,9 +87,18 @@ class WearPetCache(private val context: Context) {
       prefs[Keys.HYGIENE] = snapshot.hygiene
       prefs[Keys.ENERGY] = snapshot.energy
       prefs[Keys.HAPPINESS] = snapshot.happiness
+      prefs[Keys.HEALTH] = snapshot.health
+      prefs[Keys.EDUCATION] = snapshot.education
+      prefs[Keys.MUSIC] = snapshot.music
       prefs[Keys.SLEEPING] = snapshot.sleeping
+      prefs[Keys.POOP_PRESENT] = snapshot.poopPresent
+      prefs[Keys.POOP_CREATED_AT] = snapshot.poopCreatedAtMillis
+      prefs[Keys.LAST_POOP_AT] = snapshot.lastPoopAtMillis
+      prefs[Keys.LOW_HUNGER_SINCE] = snapshot.lowHungerSinceMillis
+      prefs[Keys.SICK] = snapshot.sick
       prefs[Keys.ACCESSORY] = snapshot.equippedAccessoryId
       prefs[Keys.THEME] = snapshot.equippedThemeId
+      prefs[Keys.CREATED_AT] = snapshot.createdAtMillis
       prefs[Keys.UPDATED_AT] = snapshot.updatedAtMillis
     }
   }
@@ -83,13 +110,22 @@ class WearPetCache(private val context: Context) {
       stage = EvolutionStage.fromNameOrDefault(dataMap.getString(WearSyncContract.KEY_STAGE)),
       xp = dataMap.getInt(WearSyncContract.KEY_XP, 0),
       coins = dataMap.getInt(WearSyncContract.KEY_COINS, 50),
-      hunger = dataMap.getInt(WearSyncContract.KEY_HUNGER, 85),
+      hunger = dataMap.getInt(WearSyncContract.KEY_HUNGER, 75),
       hygiene = dataMap.getInt(WearSyncContract.KEY_HYGIENE, 90),
       energy = dataMap.getInt(WearSyncContract.KEY_ENERGY, 85),
       happiness = dataMap.getInt(WearSyncContract.KEY_HAPPINESS, 85),
+      health = dataMap.getInt(WearSyncContract.KEY_HEALTH, 95),
+      education = dataMap.getInt(WearSyncContract.KEY_EDUCATION, 50),
+      music = dataMap.getInt(WearSyncContract.KEY_MUSIC, 50),
       sleeping = dataMap.getBoolean(WearSyncContract.KEY_SLEEPING, false),
+      poopPresent = dataMap.getBoolean(WearSyncContract.KEY_POOP_PRESENT, false),
+      poopCreatedAtMillis = dataMap.getLong(WearSyncContract.KEY_POOP_CREATED_AT, 0L),
+      lastPoopAtMillis = dataMap.getLong(WearSyncContract.KEY_LAST_POOP_AT, 0L),
+      lowHungerSinceMillis = dataMap.getLong(WearSyncContract.KEY_LOW_HUNGER_SINCE, 0L),
+      sick = dataMap.getBoolean(WearSyncContract.KEY_SICK, false),
       equippedAccessoryId = dataMap.getString(WearSyncContract.KEY_ACCESSORY, ""),
       equippedThemeId = dataMap.getString(WearSyncContract.KEY_THEME, "COTTAGE_DAY"),
+      createdAtMillis = dataMap.getLong(WearSyncContract.KEY_CREATED_AT, 0L),
       updatedAtMillis = dataMap.getLong(WearSyncContract.KEY_UPDATED_AT, System.currentTimeMillis()),
     )
     saveSnapshot(snapshot)

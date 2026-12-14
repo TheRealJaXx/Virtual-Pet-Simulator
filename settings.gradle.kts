@@ -26,4 +26,3 @@ rootProject.name = "PocketPal"
 
 include(":shared")
 include(":app")
-include(":wear")

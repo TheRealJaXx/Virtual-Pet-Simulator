@@ -19,6 +19,7 @@ function validPetPayload(uid, overrides = {}) {
   return {
     userId: uid,
     name: "Mochi",
+    species: "DOG",
     speciesPalette: "SAGE_MOSS",
     stage: "BABY",
     xp: 25,
@@ -34,6 +35,14 @@ function validPetPayload(uid, overrides = {}) {
     unlockedThemes: ["COTTAGE_DAY"],
     checkInStreak: 1,
     lastCheckInEpochDay: 20400,
+    health: 90,
+    education: 50,
+    music: 50,
+    poopPresent: false,
+    poopCreatedAtMillis: 0,
+    lastPoopAtMillis: Date.now() - 3000,
+    lowHungerSinceMillis: 0,
+    sick: false,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -45,7 +54,7 @@ function validLogPayload(uid, overrides = {}) {
     userId: uid,
     actionType: "FEED",
     title: "Fed Mochi a Berry Biscuit",
-    coinsDelta: 5,
+    coinsDelta: 0,
     xpDelta: 12,
     createdAt: new Date(Date.now() - 1000),
     ...overrides,
@@ -98,6 +107,12 @@ test("Authenticated owner: valid Kotlin pet create, partial update, and query su
   await assertSucceeds(
     petRef.update({
       hunger: 100,
+      health: 96,
+      education: 70,
+      music: 65,
+      poopPresent: true,
+      poopCreatedAtMillis: Date.now() - 1000,
+      sick: true,
       xp: 37,
       coins: 65,
       updatedAt: new Date(Date.now() - 500),
@@ -135,12 +150,27 @@ test("Shadow update, immutable field tampering, @DocumentId id injection, and in
     })
   );
 
+  // Reject negative poopCreatedAtMillis
+  await assertFails(
+    petRef.update({
+      poopCreatedAtMillis: -1,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
   // Reject future timestamp
   await assertFails(
     petRef.update({
       hunger: 80,
       updatedAt: new Date(Date.now() + 60000),
     })
+  );
+
+  // Reject invalid species enum
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("bad_species").set(
+      validPetPayload(ALICE_UID, { species: "DRAGON" })
+    )
   );
 
   // Reject redundant `id` key on create (since Kotlin uses @DocumentId)
@@ -170,11 +200,13 @@ test("Cross-user isolation: Alice cannot read or write Bob's pet or logs", async
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("activity_logs").get());
 });
 
-test("Activity logs: owner can create and query, cannot update", async () => {
+test("Activity logs: owner can create FEED/EDUCATION logs and query, cannot update", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const logRef = aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs").doc("log_1");
+  const eduRef = aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs").doc("log_2");
 
   await assertSucceeds(logRef.set(validLogPayload(ALICE_UID)));
+  await assertSucceeds(eduRef.set(validLogPayload(ALICE_UID, { actionType: "EDUCATION", title: "Studied pocket lessons" })));
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs")
       .orderBy("createdAt", "desc")
@@ -183,3 +215,26 @@ test("Activity logs: owner can create and query, cannot update", async () => {
   );
   await assertFails(logRef.update({ title: "Tampered log" }));
 });
+
+test("Security settings: owner can save/read PIN hash and delete pet on reset, Bob cannot access Alice's PIN", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const pinRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("security");
+  const validPinDoc = {
+    userId: ALICE_UID,
+    saltHex: "0123456789abcdef0123456789abcdef",
+    hashHex: "a".repeat(64),
+    updatedAt: new Date(Date.now() - 500),
+  };
+
+  await assertSucceeds(pinRef.set(validPinDoc));
+  await assertSucceeds(pinRef.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("security").get());
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("other").set(validPinDoc));
+  await assertFails(pinRef.set({ ...validPinDoc, hashHex: "too_short" }));
+
+  const petRef = aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("primary");
+  await assertSucceeds(petRef.set(validPetPayload(ALICE_UID)));
+  await assertSucceeds(petRef.delete());
+});
+

@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -173,13 +173,13 @@ fun AuthScreen(
           modifier = Modifier.weight(1f),
         )
         FeatureBadge(
-          icon = Icons.Filled.Widgets,
-          label = "Home Widget",
+          icon = Icons.Filled.Pets,
+          label = "7 Pocket Pets",
           modifier = Modifier.weight(1f),
         )
         FeatureBadge(
-          icon = Icons.Filled.Watch,
-          label = "Wear OS Sync",
+          icon = Icons.Filled.SportsEsports,
+          label = "Retro Arcade",
           modifier = Modifier.weight(1f),
         )
       }

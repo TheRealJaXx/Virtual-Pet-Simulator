@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.PetSnapshot
+import com.aistudio.pocketpal.shared.PetSpecies
+import com.aistudio.pocketpal.shared.SaltedPinHash
 import com.aistudio.pocketpal.shared.SpeciesPalette
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
@@ -27,15 +29,25 @@ class PetLocalCache(private val context: Context) {
   private object Keys {
     val HAS_PET = booleanPreferencesKey("has_pet")
     val NAME = stringPreferencesKey("pet_name")
+    val SPECIES = stringPreferencesKey("pet_species")
     val PALETTE = stringPreferencesKey("pet_palette")
     val STAGE = stringPreferencesKey("pet_stage")
+    val EGG_START_MILLIS = longPreferencesKey("pet_egg_start_millis")
     val XP = intPreferencesKey("pet_xp")
     val COINS = intPreferencesKey("pet_coins")
     val HUNGER = intPreferencesKey("pet_hunger")
     val HYGIENE = intPreferencesKey("pet_hygiene")
     val ENERGY = intPreferencesKey("pet_energy")
     val HAPPINESS = intPreferencesKey("pet_happiness")
+    val HEALTH = intPreferencesKey("pet_health")
+    val EDUCATION = intPreferencesKey("pet_education")
+    val MUSIC = intPreferencesKey("pet_music")
     val SLEEPING = booleanPreferencesKey("pet_sleeping")
+    val POOP_PRESENT = booleanPreferencesKey("pet_poop_present")
+    val POOP_CREATED_AT = longPreferencesKey("pet_poop_created_at")
+    val LAST_POOP_AT = longPreferencesKey("pet_last_poop_at")
+    val LOW_HUNGER_SINCE = longPreferencesKey("pet_low_hunger_since")
+    val SICK = booleanPreferencesKey("pet_sick")
     val ACCESSORY = stringPreferencesKey("pet_accessory")
     val THEME = stringPreferencesKey("pet_theme")
     val UNLOCKED_ACCESSORIES = stringPreferencesKey("pet_unlocked_accessories_json")
@@ -48,6 +60,8 @@ class PetLocalCache(private val context: Context) {
     val REVISION = longPreferencesKey("widget_revision")
     val NIGHT_LAMP = booleanPreferencesKey("night_lamp_mode")
     val GUEST_TEST_MODE = booleanPreferencesKey("guest_test_mode")
+    val LOCAL_PIN_SALT = stringPreferencesKey("local_reset_pin_salt")
+    val LOCAL_PIN_HASH = stringPreferencesKey("local_reset_pin_hash")
   }
 
   val nightLampFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
@@ -70,10 +84,54 @@ class PetLocalCache(private val context: Context) {
     }
   }
 
+  val eggStartMillisFlow: Flow<Long> = context.petCacheStore.data.map { prefs ->
+    prefs[Keys.EGG_START_MILLIS] ?: 0L
+  }
+
+  suspend fun ensureEggStartMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+    var resolved = nowMillis
+    context.petCacheStore.edit { prefs ->
+      val existing = prefs[Keys.EGG_START_MILLIS] ?: 0L
+      if (existing > 0L) {
+        resolved = existing
+      } else {
+        prefs[Keys.EGG_START_MILLIS] = nowMillis
+        resolved = nowMillis
+      }
+    }
+    return resolved
+  }
+
+  suspend fun setEggStartMillis(millis: Long) {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.EGG_START_MILLIS] = millis
+    }
+  }
+
+  val hasLocalResetPinFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
+    !prefs[Keys.LOCAL_PIN_SALT].isNullOrBlank() && !prefs[Keys.LOCAL_PIN_HASH].isNullOrBlank()
+  }
+
+  suspend fun saveLocalResetPin(pinHash: SaltedPinHash) {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.LOCAL_PIN_SALT] = pinHash.saltHex
+      prefs[Keys.LOCAL_PIN_HASH] = pinHash.hashHex
+    }
+  }
+
+  suspend fun readLocalResetPinOrNull(): SaltedPinHash? {
+    val prefs = context.petCacheStore.data.first()
+    val salt = prefs[Keys.LOCAL_PIN_SALT] ?: return null
+    val hash = prefs[Keys.LOCAL_PIN_HASH] ?: return null
+    if (salt.isBlank() || hash.isBlank()) return null
+    return SaltedPinHash(saltHex = salt, hashHex = hash)
+  }
+
   suspend fun saveSnapshot(snapshot: PetSnapshot) {
     context.petCacheStore.edit { prefs ->
       prefs[Keys.HAS_PET] = true
       prefs[Keys.NAME] = snapshot.name
+      prefs[Keys.SPECIES] = snapshot.species.name
       prefs[Keys.PALETTE] = snapshot.speciesPalette.name
       prefs[Keys.STAGE] = snapshot.stage.name
       prefs[Keys.XP] = snapshot.xp
@@ -82,13 +140,23 @@ class PetLocalCache(private val context: Context) {
       prefs[Keys.HYGIENE] = snapshot.hygiene
       prefs[Keys.ENERGY] = snapshot.energy
       prefs[Keys.HAPPINESS] = snapshot.happiness
+      prefs[Keys.HEALTH] = snapshot.health
+      prefs[Keys.EDUCATION] = snapshot.education
+      prefs[Keys.MUSIC] = snapshot.music
       prefs[Keys.SLEEPING] = snapshot.sleeping
+      prefs[Keys.POOP_PRESENT] = snapshot.poopPresent
+      prefs[Keys.POOP_CREATED_AT] = snapshot.poopCreatedAtMillis
+      prefs[Keys.LAST_POOP_AT] = snapshot.lastPoopAtMillis
+      prefs[Keys.LOW_HUNGER_SINCE] = snapshot.lowHungerSinceMillis
+      prefs[Keys.SICK] = snapshot.sick
       prefs[Keys.ACCESSORY] = snapshot.equippedAccessoryId
       prefs[Keys.THEME] = snapshot.equippedThemeId
       prefs[Keys.CHECKIN_STREAK] = snapshot.checkInStreak
       prefs[Keys.CHECKIN_DAY] = snapshot.lastCheckInEpochDay
       prefs[Keys.UPDATED_AT] = snapshot.updatedAtMillis
-      if ((prefs[Keys.CREATED_AT] ?: 0L) == 0L) {
+      if (snapshot.createdAtMillis > 0L) {
+        prefs[Keys.CREATED_AT] = snapshot.createdAtMillis
+      } else if ((prefs[Keys.CREATED_AT] ?: 0L) == 0L) {
         prefs[Keys.CREATED_AT] = System.currentTimeMillis()
       }
       prefs[Keys.REVISION] = (prefs[Keys.REVISION] ?: 0L) + 1L
@@ -100,6 +168,7 @@ class PetLocalCache(private val context: Context) {
     context.petCacheStore.edit { prefs ->
       prefs[Keys.HAS_PET] = true
       prefs[Keys.NAME] = snap.name
+      prefs[Keys.SPECIES] = snap.species.name
       prefs[Keys.PALETTE] = snap.speciesPalette.name
       prefs[Keys.STAGE] = snap.stage.name
       prefs[Keys.XP] = snap.xp
@@ -108,7 +177,15 @@ class PetLocalCache(private val context: Context) {
       prefs[Keys.HYGIENE] = snap.hygiene
       prefs[Keys.ENERGY] = snap.energy
       prefs[Keys.HAPPINESS] = snap.happiness
+      prefs[Keys.HEALTH] = snap.health
+      prefs[Keys.EDUCATION] = snap.education
+      prefs[Keys.MUSIC] = snap.music
       prefs[Keys.SLEEPING] = snap.sleeping
+      prefs[Keys.POOP_PRESENT] = snap.poopPresent
+      prefs[Keys.POOP_CREATED_AT] = snap.poopCreatedAtMillis
+      prefs[Keys.LAST_POOP_AT] = snap.lastPoopAtMillis
+      prefs[Keys.LOW_HUNGER_SINCE] = snap.lowHungerSinceMillis
+      prefs[Keys.SICK] = snap.sick
       prefs[Keys.ACCESSORY] = snap.equippedAccessoryId
       prefs[Keys.THEME] = snap.equippedThemeId
       prefs[Keys.UNLOCKED_ACCESSORIES] = JSONArray(profile.unlockedAccessories).toString()
@@ -169,9 +246,15 @@ class PetLocalCache(private val context: Context) {
     context.petCacheStore.edit { prefs ->
       val nightLamp = prefs[Keys.NIGHT_LAMP] ?: false
       val guestMode = prefs[Keys.GUEST_TEST_MODE] ?: false
+      val pinSalt = prefs[Keys.LOCAL_PIN_SALT]
+      val pinHash = prefs[Keys.LOCAL_PIN_HASH]
       prefs.clear()
       prefs[Keys.NIGHT_LAMP] = nightLamp
       prefs[Keys.GUEST_TEST_MODE] = guestMode
+      if (!pinSalt.isNullOrBlank() && !pinHash.isNullOrBlank()) {
+        prefs[Keys.LOCAL_PIN_SALT] = pinSalt
+        prefs[Keys.LOCAL_PIN_HASH] = pinHash
+      }
       prefs[Keys.REVISION] = System.currentTimeMillis()
     }
   }
@@ -194,6 +277,7 @@ class PetLocalCache(private val context: Context) {
       docId = "local_primary",
       userId = "local_guest",
       name = snap.name,
+      species = snap.species.name,
       speciesPalette = snap.speciesPalette.name,
       stage = snap.stage.name,
       xp = snap.xp.toLong(),
@@ -202,7 +286,15 @@ class PetLocalCache(private val context: Context) {
       hygiene = snap.hygiene.toLong(),
       energy = snap.energy.toLong(),
       happiness = snap.happiness.toLong(),
+      health = snap.health.toLong(),
+      education = snap.education.toLong(),
+      music = snap.music.toLong(),
       sleeping = snap.sleeping,
+      poopPresent = snap.poopPresent,
+      poopCreatedAtMillis = snap.poopCreatedAtMillis,
+      lastPoopAtMillis = snap.lastPoopAtMillis,
+      lowHungerSinceMillis = snap.lowHungerSinceMillis,
+      sick = snap.sick,
       equippedAccessoryId = snap.equippedAccessoryId,
       unlockedAccessories = parseStringList(this[Keys.UNLOCKED_ACCESSORIES]),
       equippedThemeId = snap.equippedThemeId,
@@ -216,19 +308,29 @@ class PetLocalCache(private val context: Context) {
 
   private fun Preferences.toSnapshot(): PetSnapshot = PetSnapshot(
     name = this[Keys.NAME] ?: "Mochi",
+    species = PetSpecies.fromNameOrDefault(this[Keys.SPECIES]),
     speciesPalette = SpeciesPalette.fromNameOrDefault(this[Keys.PALETTE]),
     stage = EvolutionStage.fromNameOrDefault(this[Keys.STAGE]),
     xp = this[Keys.XP] ?: 0,
     coins = this[Keys.COINS] ?: 50,
-    hunger = this[Keys.HUNGER] ?: 85,
+    hunger = this[Keys.HUNGER] ?: 75,
     hygiene = this[Keys.HYGIENE] ?: 90,
     energy = this[Keys.ENERGY] ?: 85,
     happiness = this[Keys.HAPPINESS] ?: 85,
+    health = this[Keys.HEALTH] ?: 95,
+    education = this[Keys.EDUCATION] ?: 50,
+    music = this[Keys.MUSIC] ?: 50,
     sleeping = this[Keys.SLEEPING] ?: false,
+    poopPresent = this[Keys.POOP_PRESENT] ?: false,
+    poopCreatedAtMillis = this[Keys.POOP_CREATED_AT] ?: 0L,
+    lastPoopAtMillis = this[Keys.LAST_POOP_AT] ?: 0L,
+    lowHungerSinceMillis = this[Keys.LOW_HUNGER_SINCE] ?: 0L,
+    sick = this[Keys.SICK] ?: false,
     equippedAccessoryId = this[Keys.ACCESSORY] ?: "",
     equippedThemeId = this[Keys.THEME] ?: "COTTAGE_DAY",
     checkInStreak = this[Keys.CHECKIN_STREAK] ?: 0,
     lastCheckInEpochDay = this[Keys.CHECKIN_DAY] ?: 0,
+    createdAtMillis = this[Keys.CREATED_AT] ?: 0L,
     updatedAtMillis = this[Keys.UPDATED_AT] ?: 0L,
   )
 

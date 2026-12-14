@@ -4,13 +4,13 @@ import android.content.Context
 import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.CareActionOutcome
 import com.aistudio.pocketpal.shared.EvolutionStage
+import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSpecies
+import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
-import com.aistudio.pocketpal.shared.SpeciesPalette
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.example.R
-import com.example.wear.WearBridge
-import com.example.widget.PocketPalWidgetUpdater
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import java.util.concurrent.TimeUnit
 
 class PetRepository(
   private val db: FirebaseFirestore,
@@ -70,9 +69,10 @@ class PetRepository(
                 profile.toSnapshot(),
                 System.currentTimeMillis(),
               )
+              if (decayed.stage == EvolutionStage.EGG) {
+                localCache.ensureEggStartMillis(System.currentTimeMillis())
+              }
               localCache.saveSnapshot(decayed)
-              WearBridge.pushPetSnapshot(appContext, decayed)
-              PocketPalWidgetUpdater.refresh(appContext)
             }
             profile
           }
@@ -122,7 +122,7 @@ class PetRepository(
   override suspend fun createInitialPet(
     userId: String,
     petName: String,
-    palette: SpeciesPalette,
+    species: PetSpecies,
   ): Result<Unit> {
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
@@ -130,18 +130,28 @@ class PetRepository(
       val cleanName = petName.trim().take(20)
       require(cleanName.isNotEmpty()) { "Please enter a name for your pet." }
 
+      val nowMillis = System.currentTimeMillis()
       val profile = PetProfile(
         userId = uid,
         name = cleanName,
-        speciesPalette = palette.name,
-        stage = EvolutionStage.BABY.name,
-        xp = 20L,
+        species = species.name,
+        speciesPalette = species.defaultPalette.name,
+        stage = EvolutionStage.EGG.name,
+        xp = 0L,
         coins = 60L,
-        hunger = 90L,
+        hunger = 80L,
         hygiene = 95L,
         energy = 90L,
         happiness = 95L,
+        health = 100L,
+        education = 50L,
+        music = 50L,
         sleeping = false,
+        poopPresent = false,
+        poopCreatedAtMillis = 0L,
+        lastPoopAtMillis = nowMillis,
+        lowHungerSinceMillis = 0L,
+        sick = false,
         equippedAccessoryId = "",
         unlockedAccessories = emptyList(),
         equippedThemeId = "COTTAGE_DAY",
@@ -150,6 +160,7 @@ class PetRepository(
         lastCheckInEpochDay = 0L,
       )
 
+      localCache.setEggStartMillis(nowMillis)
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
         .set(profile.toCreateMap())
         .await()
@@ -157,9 +168,9 @@ class PetRepository(
       appendLog(
         userId = uid,
         actionType = "HATCH",
-        title = "Hatched $cleanName (${palette.displayName})!",
+        title = "Adopted a ${species.displayName} egg named $cleanName!",
         coinsDelta = 60,
-        xpDelta = 20,
+        xpDelta = 0,
       )
       syncSurfaces(profile.toSnapshot())
       Result.success(Unit)
@@ -167,6 +178,56 @@ class PetRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, path)
+      Result.failure(e)
+    }
+  }
+
+  override suspend fun completeEggHatch(
+    userId: String,
+    currentPet: PetProfile,
+  ): Result<Unit> {
+    val path = "users/$userId/pet/$PET_DOC_ID"
+    return try {
+      val uid = requireUserId(userId)
+      val outcome = StatDecayEngine.completeEggHatch(
+        snapshot = currentPet.toSnapshot(),
+        nowMillis = System.currentTimeMillis(),
+      )
+      val s = outcome.updated
+      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        .update(
+          mapOf(
+            "stage" to s.stage.name,
+            "hunger" to s.hunger.toLong(),
+            "hygiene" to s.hygiene.toLong(),
+            "energy" to s.energy.toLong(),
+            "happiness" to s.happiness.toLong(),
+            "health" to s.health.toLong(),
+            "sleeping" to false,
+            "poopPresent" to false,
+            "poopCreatedAtMillis" to 0L,
+            "lastPoopAtMillis" to s.lastPoopAtMillis,
+            "lowHungerSinceMillis" to 0L,
+            "sick" to false,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      localCache.setEggStartMillis(0L)
+      appendLog(
+        userId = uid,
+        actionType = "HATCH",
+        title = outcome.logTitle.take(80),
+        coinsDelta = 0,
+        xpDelta = 0,
+      )
+      syncSurfaces(s)
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, path)
       Result.failure(e)
     }
   }
@@ -195,7 +256,15 @@ class PetRepository(
             "hygiene" to s.hygiene.toLong(),
             "energy" to s.energy.toLong(),
             "happiness" to s.happiness.toLong(),
+            "health" to s.health.toLong(),
+            "education" to s.education.toLong(),
+            "music" to s.music.toLong(),
             "sleeping" to s.sleeping,
+            "poopPresent" to s.poopPresent,
+            "poopCreatedAtMillis" to s.poopCreatedAtMillis,
+            "lastPoopAtMillis" to s.lastPoopAtMillis,
+            "lowHungerSinceMillis" to s.lowHungerSinceMillis,
+            "sick" to s.sick,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )
@@ -206,14 +275,14 @@ class PetRepository(
         actionType = action.wireName,
         title = outcome.logTitle.take(80),
         coinsDelta = outcome.coinsGained,
-        xpDelta = outcome.xpGained,
+        xpDelta = 0,
       )
       if (outcome.evolvedTo != null) {
         appendLog(
           userId = uid,
           actionType = "EVOLVE",
           title = "${s.name} evolved to ${outcome.evolvedTo!!.displayName}!",
-          coinsDelta = 20,
+          coinsDelta = 0,
           xpDelta = 0,
         )
       }
@@ -227,44 +296,37 @@ class PetRepository(
     }
   }
 
-  override suspend fun claimDailyCheckIn(
+  override suspend fun feedPet(
     userId: String,
     currentPet: PetProfile,
-  ): Result<Int> {
+    food: FoodItem,
+  ): Result<CareActionOutcome> {
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
-      val todayEpochDay = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis())
-      if (currentPet.lastCheckInEpochDay == todayEpochDay) {
-        return Result.failure(IllegalStateException("Today's cozy check-in is already claimed!"))
-      }
-
-      val nextStreak = if (currentPet.lastCheckInEpochDay == todayEpochDay - 1L) {
-        (currentPet.checkInStreak + 1L).coerceAtMost(10_000L)
-      } else {
-        1L
-      }
-      val streakBonus = ((nextStreak - 1L).coerceAtMost(5L) * 5L).toInt()
-      val coinsEarned = 35 + streakBonus
-      val xpEarned = 25
-
-      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
-      val newXp = (snap.xp + xpEarned).coerceAtMost(1_000_000)
-      val newCoins = (snap.coins + coinsEarned).coerceAtMost(1_000_000)
-      val newEnergy = (snap.energy + 25).coerceAtMost(100)
-      val newHappiness = (snap.happiness + 18).coerceAtMost(100)
-      val newStage = EvolutionStage.stageForXp(newXp, snap.stage)
-
+      val outcome = StatDecayEngine.applyFoodItem(
+        snapshot = currentPet.toSnapshot(),
+        food = food,
+        nowMillis = System.currentTimeMillis(),
+      )
+      val s = outcome.updated
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
         .update(
           mapOf(
-            "stage" to newStage.name,
-            "xp" to newXp.toLong(),
-            "coins" to newCoins.toLong(),
-            "energy" to newEnergy.toLong(),
-            "happiness" to newHappiness.toLong(),
-            "checkInStreak" to nextStreak,
-            "lastCheckInEpochDay" to todayEpochDay,
+            "stage" to s.stage.name,
+            "xp" to s.xp.toLong(),
+            "coins" to s.coins.toLong(),
+            "hunger" to s.hunger.toLong(),
+            "hygiene" to s.hygiene.toLong(),
+            "energy" to s.energy.toLong(),
+            "happiness" to s.happiness.toLong(),
+            "health" to s.health.toLong(),
+            "sleeping" to s.sleeping,
+            "poopPresent" to s.poopPresent,
+            "poopCreatedAtMillis" to s.poopCreatedAtMillis,
+            "lastPoopAtMillis" to s.lastPoopAtMillis,
+            "lowHungerSinceMillis" to s.lowHungerSinceMillis,
+            "sick" to s.sick,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )
@@ -272,23 +334,22 @@ class PetRepository(
 
       appendLog(
         userId = uid,
-        actionType = "CHECK_IN",
-        title = "Daily Cozy Check-In (Day $nextStreak)",
-        coinsDelta = coinsEarned,
-        xpDelta = xpEarned,
+        actionType = PetCareAction.FEED.wireName,
+        title = outcome.logTitle.take(80),
+        coinsDelta = outcome.coinsGained,
+        xpDelta = 0,
       )
-      syncSurfaces(
-        snap.copy(
-          stage = newStage,
-          xp = newXp,
-          coins = newCoins,
-          energy = newEnergy,
-          happiness = newHappiness,
-          checkInStreak = nextStreak.toInt(),
-          lastCheckInEpochDay = todayEpochDay.toInt(),
+      if (outcome.evolvedTo != null) {
+        appendLog(
+          userId = uid,
+          actionType = "EVOLVE",
+          title = "${s.name} evolved to ${outcome.evolvedTo!!.displayName}!",
+          coinsDelta = 0,
+          xpDelta = 0,
         )
-      )
-      Result.success(coinsEarned)
+      }
+      syncSurfaces(s)
+      Result.success(outcome)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -302,25 +363,22 @@ class PetRepository(
     currentPet: PetProfile,
     gameName: String,
     coinsEarned: Int,
-    xpEarned: Int,
   ): Result<EvolutionStage?> {
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
+      val nowMillis = System.currentTimeMillis()
       val safeCoins = coinsEarned.coerceIn(0, 500)
-      val safeXp = xpEarned.coerceIn(0, 500)
-      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
-      val newXp = (snap.xp + safeXp).coerceAtMost(1_000_000)
+      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), nowMillis)
       val newCoins = (snap.coins + safeCoins).coerceAtMost(1_000_000)
       val newHappiness = (snap.happiness + 16).coerceAtMost(100)
-      val nextStage = EvolutionStage.stageForXp(newXp, snap.stage)
+      val nextStage = EvolutionStage.stageForAge(snap.ageDays(nowMillis), snap.stage)
       val evolvedTo = if (nextStage != snap.stage) nextStage else null
 
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
         .update(
           mapOf(
             "stage" to nextStage.name,
-            "xp" to newXp.toLong(),
             "coins" to newCoins.toLong(),
             "happiness" to newHappiness.toLong(),
             "sleeping" to false,
@@ -334,7 +392,7 @@ class PetRepository(
         actionType = "MINI_GAME",
         title = "Played $gameName with ${snap.name}".take(80),
         coinsDelta = safeCoins,
-        xpDelta = safeXp,
+        xpDelta = 0,
       )
       if (evolvedTo != null) {
         appendLog(
@@ -348,7 +406,6 @@ class PetRepository(
       syncSurfaces(
         snap.copy(
           stage = nextStage,
-          xp = newXp,
           coins = newCoins,
           happiness = newHappiness,
           sleeping = false,
@@ -565,6 +622,93 @@ class PetRepository(
     }
   }
 
+  override fun observeHasResetPin(userId: String): Flow<Boolean> = flow {
+    requireUserId(userId)
+    val docRef = db.collection("users").document(userId).collection("settings").document(SECURITY_DOC_ID)
+    emitAll(
+      docRef.snapshots()
+        .map { snapshot ->
+          val salt = snapshot.getString("saltHex").orEmpty()
+          val hash = snapshot.getString("hashHex").orEmpty()
+          salt.isNotBlank() && hash.isNotBlank()
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+            handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
+          }
+          emit(false)
+        }
+    )
+  }
+
+  override suspend fun saveResetPin(
+    userId: String,
+    pin: String,
+  ): Result<Unit> {
+    val path = "users/$userId/settings/$SECURITY_DOC_ID"
+    return try {
+      val uid = requireUserId(userId)
+      val err = ResetPinCrypto.validateNewPin(pin, pin)
+      require(err == null) { err ?: "Invalid PIN." }
+      val salted = ResetPinCrypto.hashNewPin(pin)
+      db.collection("users").document(uid).collection("settings").document(SECURITY_DOC_ID)
+        .set(
+          mapOf(
+            "userId" to uid,
+            "saltHex" to salted.saltHex,
+            "hashHex" to salted.hashHex,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  override suspend fun resetPetWithPin(
+    userId: String,
+    pin: String,
+  ): Result<Unit> {
+    val securityPath = "users/$userId/settings/$SECURITY_DOC_ID"
+    val petPath = "users/$userId/pet/$PET_DOC_ID"
+    return try {
+      val uid = requireUserId(userId)
+      val securityDoc = db.collection("users").document(uid)
+        .collection("settings").document(SECURITY_DOC_ID)
+        .get()
+        .await()
+      val salt = securityDoc.getString("saltHex").orEmpty()
+      val hash = securityDoc.getString("hashHex").orEmpty()
+      if (salt.isBlank() || hash.isBlank()) {
+        return Result.failure(IllegalStateException("Set your secret PIN first before resetting."))
+      }
+      if (!ResetPinCrypto.verifyPin(pin, salt, hash)) {
+        return Result.failure(IllegalArgumentException("Incorrect PIN. Your pet was not reset."))
+      }
+      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        .delete()
+        .await()
+      localCache.clearSnapshot()
+      localCache.setEggStartMillis(0L)
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "$securityPath / $petPath")
+      Result.failure(e)
+    }
+  }
+
   private suspend fun appendLog(
     userId: String,
     actionType: String,
@@ -593,11 +737,10 @@ class PetRepository(
 
   private suspend fun syncSurfaces(snapshot: com.aistudio.pocketpal.shared.PetSnapshot) {
     localCache.saveSnapshot(snapshot)
-    PocketPalWidgetUpdater.refresh(appContext)
-    WearBridge.pushPetSnapshot(appContext, snapshot)
   }
 
   companion object {
     const val PET_DOC_ID = "primary"
+    const val SECURITY_DOC_ID = "security"
   }
 }

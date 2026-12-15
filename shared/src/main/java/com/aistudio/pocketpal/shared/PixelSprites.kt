@@ -12,19 +12,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 
 /**
- * 16x16 pixel grid legend:
+ * Pixel grid legend (16x16 for Egg/Activity circles, 24x24 for Baby/Teen/Adult species):
  * '.' = transparent
- * 'O' = dark espresso outline (#2D241E)
+ * 'O' = dark outline (#1F1A24)
  * 'B' = primary species body
- * 'S' = shaded body / shell / stripe
- * 'L' = belly / highlight / muzzle
- * 'C' = rosy cheek / beak / pink inner detail
- * 'E' = eye (open / closed handled dynamically)
- * 'W' = white eye shine
- * 'A' = accent (ears/crest/spots/fins/shell rim)
+ * 'S' = shaded body / tabby stripe / spot
+ * 'L' = cream highlight / plastron / light fur
+ * 'C' = pink inner ear / cheek / nose / scarf
+ * 'E' = dark eye pupil
+ * 'I' = eye white shine (closes when sleeping)
+ * 'W' = crisp white fur / muzzle / belly / stripes
+ * 'R' = bright red (collar, bandana, cape, parrot)
+ * 'Y' = golden yellow (bell, chick, gold clasp)
+ * 'U' = cobalt blue (budgie/parrot wing)
+ * 'T' = cyan highlight (budgie belly, alien core)
+ * 'P' = cosmic purple (alien suit & eye)
+ * 'D' = deep purple (alien suit shade & pupil)
+ * 'V' = dark shell/leaf green (turtle shell)
+ * 'N' = warm brown (dog ears/patches, tortoise shell)
+ * 'A' = accent (beak/feet/trim)
  * 'H' = accessory primary
  * 'J' = accessory highlight/trim
  * 'M' = open mouth interior
@@ -125,810 +143,6 @@ object PixelSpriteAtlas {
     "................",
   )
 
-  // --- DOG (right-facing, floppy ear, collar accent, wagging tail & trotting paws) ---
-  private val dogBaby0 = listOf(
-    "................",
-    "................",
-    "................",
-    ".....OOOOO......",
-    "....OAAABBOO....",
-    "...OAAABBBWEO...",
-    "...OAAOBBLLEOO..",
-    "...OBBBLLLLLO...",
-    "..OOBBBBBLLOO...",
-    ".OABBBBBLLBO....",
-    "..OOBBBBBSSO....",
-    "....OBB..BBO....",
-    "....OOO..OOO....",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val dogBaby1 = listOf(
-    "................",
-    "................",
-    ".....OOOOO......",
-    "....OAAABBOO....",
-    "...OAAABBBWEO...",
-    "...OAAOBBLLEOO..",
-    "...OBBBLLLLLO...",
-    ".OOOBBBBBLLOO...",
-    ".OABBBBBLLBO....",
-    "...OOBBBBBSSO...",
-    "....OBO..OBO....",
-    "....OOO..OOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val dogTeen0 = listOf(
-    "................",
-    ".....OOOOO......",
-    "....OAAABBOO....",
-    "...OAAABBBWEO...",
-    "...OAAOBBLLLEOO.",
-    "...OBBBBLLLLOO..",
-    "....OOCCCCOO....",
-    "..OOOBBBLLLBO...",
-    ".OAABBBBBLLBO...",
-    "..OOBBBBBLLSO...",
-    "...OBBBBSSSSO...",
-    "...OOBO..OBOO...",
-    "...OOBO..OBOO...",
-    "...OOOO..OOOO...",
-    "................",
-    "................",
-  )
-
-  private val dogTeen1 = listOf(
-    "................",
-    "................",
-    ".....OOOOO......",
-    "....OAAABBOO....",
-    "...OAAABBBWEO...",
-    "...OAAOBBLLLEOO.",
-    "...OBBBBLLLLOO..",
-    ".OO.OOCCCCOO....",
-    ".OAABBBBLLLBO...",
-    "..OOBBBBBLLSO...",
-    "...OBBBBSSSSO...",
-    "....OBO..OBO....",
-    "...OOBO..OBOO...",
-    "...OOOO..OOOO...",
-    "................",
-    "................",
-  )
-
-  private val dogAdult0 = listOf(
-    ".....OOOOOO.....",
-    "....OAAAABBBO...",
-    "...OAAAABBBWEO..",
-    "...OAAAOBBLLLEOO",
-    "...OBBBBBLLLLOO.",
-    "....OOBCCCCBOO..",
-    ".OOOOBBBBBLLBO..",
-    "OAAABBBBBBLLBOO.",
-    ".OOOBBBBBBLLSO..",
-    "...OBBBBBSSSSO..",
-    "...OOBBO..OBBOO.",
-    "...OOBBO..OBBOO.",
-    "...OOBBO..OBBOO.",
-    "...OOOOO..OOOOO.",
-    "................",
-    "................",
-  )
-
-  private val dogAdult1 = listOf(
-    "................",
-    ".....OOOOOO.....",
-    "....OAAAABBBO...",
-    "...OAAAABBBWEO..",
-    "...OAAAOBBLLLEOO",
-    "...OBBBBBLLLLOO.",
-    ".OO.OOBCCCCBOO..",
-    "OAAABBBBBBLLBO..",
-    ".OOOBBBBBBLLSO..",
-    "...OBBBBBSSSSO..",
-    "....OBBO..OBBO..",
-    "...OOBBO..OBBOO.",
-    "...OOOOO..OOOOO.",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- CAT (right-facing, pointy ears, whiskers/pink nose, curled tail) ---
-  private val catBaby0 = listOf(
-    "................",
-    "................",
-    "....OO...OO.....",
-    "....OAO.OAO.....",
-    "....OBBOBBO.....",
-    "...OBBBWEEBO....",
-    "...OBCLLLCEO....",
-    "..OOOBBLLLOO....",
-    ".OOBBBBBLLBO....",
-    ".OOBBBBBSSOO....",
-    "..OOB..BBOO.....",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val catBaby1 = listOf(
-    "................",
-    "................",
-    "....OO...OO.....",
-    "....OAO.OAO.....",
-    "....OBBOBBO.....",
-    "...OBBBWEEBO....",
-    "...OBCLLLCEO....",
-    ".OOOOBBLLLOO....",
-    ".OOBBBBBLLBO....",
-    "..OOBBBBSSOO....",
-    "...OOB..BBOO....",
-    "...OOO..OOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val catTeen0 = listOf(
-    "................",
-    "....OO....OO....",
-    "....OAO..OAO....",
-    "....OABOOBBO....",
-    "...OBBBBWEEBO...",
-    "...OBCCLLLCBOO..",
-    "....OOBBLLLOO...",
-    "..OOOBBBBLLBO...",
-    ".OOBBBBBLLLBO...",
-    ".OOBBBBBSSSOO...",
-    "..OOBB..BBBOO...",
-    "...OBO..OBO.....",
-    "...OOO..OOO.....",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val catTeen1 = listOf(
-    "................",
-    "................",
-    "....OO....OO....",
-    "....OAO..OAO....",
-    "....OABOOBBO....",
-    "...OBBBBWEEBO...",
-    "...OBCCLLLCBOO..",
-    ".OO.OOBBLLLOO...",
-    ".OOBBBBBBLLBO...",
-    "..OOBBBBSSSOO...",
-    "...OOB..BBOO....",
-    "...OBO..OBO.....",
-    "...OOO..OOO.....",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val catAdult0 = listOf(
-    "...OO.....OO....",
-    "...OAO...OAO....",
-    "...OABOOOBBO....",
-    "..OABBBBWEEBO...",
-    "..OBBCCLLLCCBO..",
-    "...OOBBBLLLOO...",
-    ".OOOBBBBBLLBOO..",
-    "OOBBBBBBBLLLBO..",
-    "OOBBBBBBBSSSOO..",
-    ".OOOBBBBSSSOO...",
-    "...OBBO..OBBO...",
-    "...OBBO..OBBO...",
-    "...OOOO..OOOO...",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val catAdult1 = listOf(
-    "................",
-    "...OO.....OO....",
-    "...OAO...OAO....",
-    "...OABOOOBBO....",
-    "..OABBBBWEEBO...",
-    "..OBBCCLLLCCBO..",
-    "OO.OOBBBLLLOO...",
-    "OOBBBBBBBLLBOO..",
-    ".OOOBBBBBSSSOO..",
-    "...OBBBBSSSOO...",
-    "....OBO..OBO....",
-    "...OBBO..OBBO...",
-    "...OOOO..OOOO...",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- FISH (right-facing, dorsal + caudal fins, open/closed tail fan, swims in sine wave) ---
-  private val fishBaby0 = listOf(
-    "................",
-    "................",
-    "......OOO.......",
-    ".....OAAAO......",
-    "...OOOBBBBOO....",
-    "..OAAOBBBWEEO...",
-    ".OAAAOBBLLLBCO..",
-    ".OAAAOBBBBLLBO..",
-    "..OAAOBBSSSOO...",
-    "...OOOBSSSOO....",
-    "......OOOO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val fishBaby1 = listOf(
-    "................",
-    "................",
-    "......OOO.......",
-    ".....OAAAO......",
-    "..OOOOBBBBOO....",
-    "..OAAOBBBWEEO...",
-    "..OAAOBBLLLBCO..",
-    "..OAAOBBBBLLBO..",
-    "..OOOOBBSSSOO...",
-    ".....OBSSSOO....",
-    "......OOOO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val fishTeen0 = listOf(
-    "................",
-    ".....OOOOO......",
-    "....OAAAAAO.....",
-    ".OO.OOBBBBBBOO..",
-    ".OAAOOBBBBBWEEO.",
-    "OAAAOOBBLLLLBCOO",
-    "OAAAOOBBBLLLBOO.",
-    ".OAAOOBBSSSSOO..",
-    ".OO.OOBSSSOOO...",
-    ".....OAAAO......",
-    "......OOO.......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val fishTeen1 = listOf(
-    "................",
-    ".....OOOOO......",
-    "....OAAAAAO.....",
-    "..OOOOBBBBBBOO..",
-    ".OAAOOBBBBBWEEO.",
-    ".OAAOOBBLLLLBCOO",
-    ".OAAOOBBBLLLBOO.",
-    "..OOOOBBSSSSOO..",
-    "....OOBSSSOOO...",
-    ".....OAAAO......",
-    "......OOO.......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val fishAdult0 = listOf(
-    "................",
-    ".....OOOOOO.....",
-    "....OAAAAAAO....",
-    "OO..OOBBBBBBBOO.",
-    "OAAAOOBBBBBBWEEO",
-    "OAAAOOBBLLLLLBCO",
-    "OAAAOOBBBBLLLLOO",
-    "OAAAOOBBBSSSSOO.",
-    "OO..OOBBSSSOOO..",
-    ".....OAAAAAO....",
-    "......OOOOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val fishAdult1 = listOf(
-    "................",
-    ".....OOOOOO.....",
-    "....OAAAAAAO....",
-    ".OOOOOBBBBBBBOO.",
-    ".OAAOOBBBBBBWEEO",
-    ".OAAOOBBLLLLLBCO",
-    ".OAAOOBBBBLLLLOO",
-    ".OAAOOBBBSSSSOO.",
-    ".OOOOOBBSSSOOO..",
-    ".....OAAAAAO....",
-    "......OOOOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- MOUSE (right-facing, big round ear, pointed pink nose, long curved pink tail) ---
-  private val mouseBaby0 = listOf(
-    "................",
-    "................",
-    "....OOOO........",
-    "...OACCCO.......",
-    "...OACCBBBOO....",
-    "...OOBBBBWEEO...",
-    "....OBBLLLLBCO..",
-    "..OOOBBLLLLOO...",
-    ".OCCOBBBBSSO....",
-    "..OOOBB..BBO....",
-    "....OOO..OOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val mouseBaby1 = listOf(
-    "................",
-    "................",
-    "....OOOO........",
-    "...OACCCO.......",
-    "...OACCBBBOO....",
-    "...OOBBBBWEEO...",
-    ".OO.OBBLLLLBCO..",
-    "OCCOOBBLLLLOO...",
-    "..OOOBBBBSSO....",
-    "....OBO..OBO....",
-    "....OOO..OOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val mouseTeen0 = listOf(
-    "................",
-    "....OOOOO.......",
-    "...OACCCCO......",
-    "...OACCCBBBOO...",
-    "...OOBBBBBWEEO..",
-    "....OBBBLLLLBCO.",
-    "..OOOBBBLLLLLOO.",
-    ".OCCOBBBBBSSSO..",
-    ".OC.OOBB..BBOO..",
-    "....OOOO..OOOO..",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val mouseTeen1 = listOf(
-    "................",
-    "....OOOOO.......",
-    "...OACCCCO......",
-    "...OACCCBBBOO...",
-    "...OOBBBBBWEEO..",
-    ".OO.OBBBLLLLBCO.",
-    "OCCOOBBBLLLLLOO.",
-    ".OC.OBBBBBSSSO..",
-    "....OOBO..OBOO..",
-    "....OOOO..OOOO..",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val mouseAdult0 = listOf(
-    "...OOOOOO.......",
-    "..OACCCCCO......",
-    "..OACCCCBBBBOO..",
-    "..OOBBBBBBBWEEO.",
-    "...OBBBBLLLLBBCO",
-    "..OOOBBBLLLLLOO.",
-    ".OCCOBBBBBSSSSO.",
-    "OCC.OOBBB..BBBOO",
-    ".OO..OOOO..OOOO.",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val mouseAdult1 = listOf(
-    "...OOOOOO.......",
-    "..OACCCCCO......",
-    "..OACCCCBBBBOO..",
-    "..OOBBBBBBBWEEO.",
-    ".OO.OBBBBLLLBBCO",
-    "OCCOOBBBLLLLLOO.",
-    ".OC.OBBBBBSSSSO.",
-    "....OOBBO..OBBOO",
-    "....OOOOO..OOOOO",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- TURTLE (right-facing, domed shell, amber rim, peeking head & slow feet) ---
-  private val turtleBaby0 = listOf(
-    "................",
-    "................",
-    "................",
-    "....OOOOOO......",
-    "...OSSSSSSO.....",
-    "..OSSSAASSSO.OOO",
-    "..OSSSSSSSSOOBEO",
-    ".OOAAAAAAAAOOBBO",
-    "..OBBBLLBBBOOOO.",
-    "...OBB..BBO.....",
-    "...OOO..OOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val turtleBaby1 = listOf(
-    "................",
-    "................",
-    "................",
-    "....OOOOOO......",
-    "...OSSSSSSO.....",
-    "..OSSSAASSSO.OOO",
-    "..OSSSSSSSSOOBEO",
-    ".OOAAAAAAAAOOBBO",
-    "..OBBBLLBBBOOOO.",
-    "....OB..BO......",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val turtleTeen0 = listOf(
-    "................",
-    "................",
-    "....OOOOOOO.....",
-    "...OSSSSSSSO....",
-    "..OSSAASSAASO...",
-    ".OSSSSSSSSSSSOOO",
-    ".OAAAAAAAAAAAWEBO",
-    ".OOLLLLLLLLLOBBO",
-    "..OBBB..BBBBOOO.",
-    "..OOBO..OBOO....",
-    "..OOOO..OOOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  ).map { it.take(16) }
-
-  private val turtleTeen1 = listOf(
-    "................",
-    "................",
-    "....OOOOOOO.....",
-    "...OSSSSSSSO....",
-    "..OSSAASSAASO...",
-    ".OSSSSSSSSSSSOOO",
-    ".OAAAAAAAAAAAWEO",
-    ".OOLLLLLLLLLOBBO",
-    "..OBBB..BBBBOOO.",
-    "...OBO..OBO.....",
-    "...OOO..OOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val turtleAdult0 = listOf(
-    "................",
-    "...OOOOOOOOO....",
-    "..OSSSSSSSSSO...",
-    ".OSSAASSSSAASO..",
-    ".OSSSSSSSSSSSOOO",
-    "OOAAAAAAAAAAAWEO",
-    ".OOLLLLLLLLLOBBO",
-    "..OBBBB..BBBBOOO",
-    "..OOBBO..OBBOO..",
-    "..OOOOO..OOOOO..",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val turtleAdult1 = listOf(
-    "................",
-    "...OOOOOOOOO....",
-    "..OSSSSSSSSSO...",
-    ".OSSAASSSSAASO..",
-    ".OSSSSSSSSSSSOOO",
-    "OOAAAAAAAAAAAWEO",
-    ".OOLLLLLLLLLOBBO",
-    "..OBBBB..BBBBOOO",
-    "...OBBO..OBBO...",
-    "...OOOO..OOOO...",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- BIRD (right-facing, crest, bright beak, flapping wing) ---
-  private val birdBaby0 = listOf(
-    "................",
-    ".....OO.........",
-    "....OAAO........",
-    "....OBBBO.......",
-    "...OBBBWEOOO....",
-    "...OBBLLBAAAOO..",
-    "..OOBLLLLBBO....",
-    "..OBBSSSSBO.....",
-    "...OOBBBBOO.....",
-    ".....O..O.......",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val birdBaby1 = listOf(
-    "................",
-    ".....OO.........",
-    "....OAAO........",
-    "....OBBBO.......",
-    "...OBBBWEOOO....",
-    "..OOBBLLBAAAOO..",
-    ".OLLOBLLLBBO....",
-    "..OOBSSSSBO.....",
-    "...OOBBBBOO.....",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val birdTeen0 = listOf(
-    "................",
-    "....OOO.........",
-    "...OAAAO........",
-    "....OBBBBO......",
-    "...OBBBBWEOOO...",
-    "..OOBBLLLBAAAO..",
-    ".OOBLLLLLLBBO...",
-    ".OOBBSSSSBBO....",
-    "..OOOBBBBBOO....",
-    ".....O..O.......",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val birdTeen1 = listOf(
-    "....OOO.........",
-    "...OAAAO........",
-    "....OBBBBO......",
-    "..OOBBBBWEOOO...",
-    ".OLLOBLLLBAAAO..",
-    ".OLLLLLLLLBBO...",
-    "..OOBSSSSBBO....",
-    "...OOBBBBBOO....",
-    "....OO..OO......",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val birdAdult0 = listOf(
-    "...OOOO.........",
-    "..OAAAAO........",
-    "...OBBBBBO......",
-    "..OBBBBBWEOOOO..",
-    ".OOBBLLLLBAAAAO.",
-    "OOBLLLLLLLBBOO..",
-    ".OOBBSSSSSBBO...",
-    "..OOOBBBBBBOO...",
-    ".....O...O......",
-    "....OO...OO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val birdAdult1 = listOf(
-    "...OOOO.........",
-    "..OAAAAO........",
-    ".O.OBBBBBO......",
-    "OLLOBBBBWEOOOO..",
-    "OLLLLLLLLBAAAAO.",
-    ".OOBLLLLLLBBOO..",
-    "..OOBSSSSSBBO...",
-    "...OOBBBBBBOO...",
-    "....OO...OO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  // --- RABBIT (right-facing, tall bunny ears, rosy nose, fluffy cotton tail, hopping frames) ---
-  private val rabbitBaby0 = listOf(
-    "................",
-    "....OO...OO.....",
-    "....OCO.OCO.....",
-    "....OCO.OCO.....",
-    "....OBBOBBO.....",
-    "...OBBBWEEO.....",
-    "...OBCLLLBO.....",
-    "..OOBBBBBBO.....",
-    ".OLLOBBBLLBO....",
-    ".OLLOBBBSSOO....",
-    "..OOOBB..BBO....",
-    ".....OO..OO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val rabbitBaby1 = listOf(
-    "....OO...OO.....",
-    "....OCO.OCO.....",
-    "....OCO.OCO.....",
-    "....OBBOBBO.....",
-    "...OBBBWEEO.....",
-    "...OBCLLLBO.....",
-    "..OOBBBBBBO.....",
-    ".OLLOBBBLLBO....",
-    ".OLLOBBBSSOO....",
-    "..OOOBO..OBO....",
-    "....OOO..OOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val rabbitTeen0 = listOf(
-    "...OO....OO.....",
-    "...OCO..OCO.....",
-    "...OCO..OCO.....",
-    "...OBO..OBO.....",
-    "...OBBOOOBBO....",
-    "..OBBBBWEEBO....",
-    "..OBCCLLLCBO....",
-    ".OOOBBBBBBOO....",
-    "OLLOBBBBLLBO....",
-    "OLLOBBBBSSSO....",
-    ".OOOBB..BBBO....",
-    "....OO..OOO.....",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val rabbitTeen1 = listOf(
-    "...OO....OO.....",
-    "...OCO..OCO.....",
-    "...OCO..OCO.....",
-    "...OBBOOOBBO....",
-    "..OBBBBWEEBO....",
-    "..OBCCLLLCBO....",
-    ".OOOBBBBBBOO....",
-    "OLLOBBBBLLBO....",
-    "OLLOBBBBSSSO....",
-    ".OOOBBO..OBO....",
-    "...OOOO..OOO....",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val rabbitAdult0 = listOf(
-    "...OO....OO.....",
-    "...OCCO.OCCO....",
-    "...OCCO.OCCO....",
-    "...OBBO.OBBO....",
-    "...OBBBOOBBBO...",
-    "..OBBBBBWEEBO...",
-    "..OBBCCLLLCCBO..",
-    ".OOOBBBBBBBOO...",
-    "OLLOBBBBBLLBO...",
-    "OLLOBBBBBSSSO...",
-    ".OOOBBB..BBBBO..",
-    "....OOO..OOOO...",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
-
-  private val rabbitAdult1 = listOf(
-    "...OO....OO.....",
-    "...OCCO.OCCO....",
-    "...OCCO.OCCO....",
-    "...OBBBOOBBBO...",
-    "..OBBBBBWEEBO...",
-    "..OBBCCLLLCCBO..",
-    ".OOOBBBBBBBOO...",
-    "OLLOBBBBBLLBO...",
-    "OLLOBBBBBSSSO...",
-    ".OOOBBBO..OBBO..",
-    "...OOOOO..OOOO..",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-  )
 
   /**
    * Universal simple circle sprite with eyes & mouth (2 frames: mouth closed, mouth open)
@@ -1028,211 +242,193 @@ object PixelSpriteAtlas {
     }
     return when (species) {
       PetSpecies.DOG -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) dogBaby0 else dogBaby1
-        EvolutionStage.TEEN -> if (idx == 0) dogTeen0 else dogTeen1
-        EvolutionStage.ADULT -> if (idx == 0) dogAdult0 else dogAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsA.dogBaby0 else PetSpriteGridsA.dogBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsA.dogTeen0 else PetSpriteGridsA.dogTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsA.dogAdult0 else PetSpriteGridsA.dogAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.CAT -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) catBaby0 else catBaby1
-        EvolutionStage.TEEN -> if (idx == 0) catTeen0 else catTeen1
-        EvolutionStage.ADULT -> if (idx == 0) catAdult0 else catAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsA.catBaby0 else PetSpriteGridsA.catBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsA.catTeen0 else PetSpriteGridsA.catTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsA.catAdult0 else PetSpriteGridsA.catAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.FISH -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) fishBaby0 else fishBaby1
-        EvolutionStage.TEEN -> if (idx == 0) fishTeen0 else fishTeen1
-        EvolutionStage.ADULT -> if (idx == 0) fishAdult0 else fishAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsA.fishBaby0 else PetSpriteGridsA.fishBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsA.fishTeen0 else PetSpriteGridsA.fishTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsA.fishAdult0 else PetSpriteGridsA.fishAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.MOUSE -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) mouseBaby0 else mouseBaby1
-        EvolutionStage.TEEN -> if (idx == 0) mouseTeen0 else mouseTeen1
-        EvolutionStage.ADULT -> if (idx == 0) mouseAdult0 else mouseAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsA.mouseBaby0 else PetSpriteGridsA.mouseBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsA.mouseTeen0 else PetSpriteGridsA.mouseTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsA.mouseAdult0 else PetSpriteGridsA.mouseAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.TURTLE -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) turtleBaby0 else turtleBaby1
-        EvolutionStage.TEEN -> if (idx == 0) turtleTeen0 else turtleTeen1
-        EvolutionStage.ADULT -> if (idx == 0) turtleAdult0 else turtleAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsB.turtleBaby0 else PetSpriteGridsB.turtleBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsB.turtleTeen0 else PetSpriteGridsB.turtleTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsB.turtleAdult0 else PetSpriteGridsB.turtleAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.BIRD -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) birdBaby0 else birdBaby1
-        EvolutionStage.TEEN -> if (idx == 0) birdTeen0 else birdTeen1
-        EvolutionStage.ADULT -> if (idx == 0) birdAdult0 else birdAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsB.birdBaby0 else PetSpriteGridsB.birdBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsB.birdTeen0 else PetSpriteGridsB.birdTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsB.birdAdult0 else PetSpriteGridsB.birdAdult1
         EvolutionStage.EGG -> eggFrame0
       }
       PetSpecies.RABBIT -> when (stage) {
-        EvolutionStage.BABY -> if (idx == 0) rabbitBaby0 else rabbitBaby1
-        EvolutionStage.TEEN -> if (idx == 0) rabbitTeen0 else rabbitTeen1
-        EvolutionStage.ADULT -> if (idx == 0) rabbitAdult0 else rabbitAdult1
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsB.rabbitBaby0 else PetSpriteGridsB.rabbitBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsB.rabbitTeen0 else PetSpriteGridsB.rabbitTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsB.rabbitAdult0 else PetSpriteGridsB.rabbitAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.ALIEN -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsB.alienBaby0 else PetSpriteGridsB.alienBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsB.alienTeen0 else PetSpriteGridsB.alienTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsB.alienAdult0 else PetSpriteGridsB.alienAdult1
         EvolutionStage.EGG -> eggFrame0
       }
     }
   }
 
+  /**
+   * High-detail pixel-art sprite sheet drawables extracted per species and evolution stage.
+   * All drawables naturally face RIGHT in 3/4 profile so mirroring when walking left turns the pet around.
+   */
+  fun spriteDrawableRes(species: PetSpecies, stage: EvolutionStage): Int? = when (stage) {
+    EvolutionStage.EGG -> null
+    EvolutionStage.BABY -> when (species) {
+      PetSpecies.CAT -> R.drawable.sprite_cat_baby
+      PetSpecies.DOG -> R.drawable.sprite_dog_baby
+      PetSpecies.MOUSE -> R.drawable.sprite_mouse_baby
+      PetSpecies.FISH -> R.drawable.sprite_fish_baby
+      PetSpecies.BIRD -> R.drawable.sprite_bird_baby
+      PetSpecies.TURTLE -> R.drawable.sprite_turtle_baby
+      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_baby
+      PetSpecies.ALIEN -> R.drawable.sprite_alien_baby
+    }
+    EvolutionStage.TEEN -> when (species) {
+      PetSpecies.CAT -> R.drawable.sprite_cat_teen
+      PetSpecies.DOG -> R.drawable.sprite_dog_teen
+      PetSpecies.MOUSE -> R.drawable.sprite_mouse_teen
+      PetSpecies.FISH -> R.drawable.sprite_fish_teen
+      PetSpecies.BIRD -> R.drawable.sprite_bird_teen
+      PetSpecies.TURTLE -> R.drawable.sprite_turtle_teen
+      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_teen
+      PetSpecies.ALIEN -> R.drawable.sprite_alien_teen
+    }
+    EvolutionStage.ADULT -> when (species) {
+      PetSpecies.CAT -> R.drawable.sprite_cat_adult
+      PetSpecies.DOG -> R.drawable.sprite_dog_adult
+      PetSpecies.MOUSE -> R.drawable.sprite_mouse_adult
+      PetSpecies.FISH -> R.drawable.sprite_fish_adult
+      PetSpecies.BIRD -> R.drawable.sprite_bird_adult
+      PetSpecies.TURTLE -> R.drawable.sprite_turtle_adult
+      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_adult
+      PetSpecies.ALIEN -> R.drawable.sprite_alien_adult
+    }
+  }
+
   fun accessoryOverlay(accessoryId: String): List<String>? = when (accessoryId) {
     "sprout_clip" -> listOf(
-      "......JJ.JJ.....",
-      "......OHHO......",
-      ".......OO.......",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-    )
+      ".........JJ.JJ..........",
+      ".........OHHHO..........",
+      "..........OOO...........",
+    ) + List(21) { "........................" }
     "tiny_beret" -> listOf(
-      "......OOOOO.....",
-      "....OOHHHJJOO...",
-      "...OHHHHHHHHO...",
-      "...OOOOOOOOOO...",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-    )
+      "........OOOOOO..........",
+      "......OOHHHHJJOO........",
+      ".....OHHHHHHHHHHO.......",
+      ".....OOOOOOOOOOOO.......",
+    ) + List(20) { "........................" }
     "golden_crown" -> listOf(
-      "....O..OO..O....",
-      "....OHJHHJHO....",
-      "....OHHHHHHO....",
-      "....OOOOOOOO....",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-    )
-    "star_glasses" -> listOf(
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "..OOOOO..OOOOO..",
-      "..OHJHOOOOHJHO..",
-      "..OOOOO..OOOOO..",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-    )
-    "cozy_scarf" -> listOf(
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "...OOOOOOOOOO...",
-      "...OHHJJHHHHO...",
-      "....OOOHHOOO....",
-      ".......OHJHO....",
-      ".......OOOO.....",
-      "................",
-      "................",
-    )
+      "......O...OO...O........",
+      "......OHJHHHHJHO........",
+      "......OHHHHHHHHO........",
+      "......OOOOOOOOOO........",
+    ) + List(20) { "........................" }
+    "star_glasses" -> List(7) { "........................" } + listOf(
+      ".....OOOOOO..OOOOOO.....",
+      ".....OHJHHOOOOHJHHO.....",
+      ".....OOOOOO..OOOOOO.....",
+    ) + List(14) { "........................" }
+    "cozy_scarf" -> List(10) { "........................" } + listOf(
+      ".....OOOOOOOOOOOO.......",
+      ".....OHHHJJHHHHHO.......",
+      "......OOOOOHHOOO........",
+      "..........OHJHO.........",
+      "..........OOOOO.........",
+    ) + List(9) { "........................" }
     "retro_headphones" -> listOf(
-      "....OOOOOOOO....",
-      "...OJJOOOOJJO...",
-      "..OHO......OHO..",
-      "..OHO......OHO..",
-      "..OHO......OHO..",
-      ".OHJHO....OHJHO.",
-      ".OHJHO....OHJHO.",
-      "..OOO......OOO..",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-      "................",
-    )
+      ".......OOOOOOOOOO.......",
+      "......OJJOOOOOOJJO......",
+      ".....OHO........OHO.....",
+      ".....OHO........OHO.....",
+      ".....OHO........OHO.....",
+      "....OHJHO......OHJHO....",
+      "....OHJHO......OHJHO....",
+      ".....OOO........OOO.....",
+    ) + List(16) { "........................" }
     else -> null
   }
 
   private fun colorsForSpecies(species: PetSpecies): SpeciesPaletteColors = when (species) {
     PetSpecies.DOG -> SpeciesPaletteColors(
-      bodyHex = 0xFFE6A95C,
-      shadowHex = 0xFFC58237,
-      bellyHex = 0xFFFFF5DC,
-      cheekHex = 0xFFE86F68,
-      accentHex = 0xFF8E542B,
+      bodyHex = 0xFFD9A066,
+      shadowHex = 0xFFB07842,
+      bellyHex = 0xFFFFE5B4,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF8D5524,
     )
     PetSpecies.CAT -> SpeciesPaletteColors(
-      bodyHex = 0xFFF7B7A3,
-      shadowHex = 0xFFE38E77,
-      bellyHex = 0xFFFFF4EC,
-      cheekHex = 0xFFE86F68,
-      accentHex = 0xFFC75B4B,
+      bodyHex = 0xFFF49D37,
+      shadowHex = 0xFFD46A1A,
+      bellyHex = 0xFFFFE0A3,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFE53935,
     )
     PetSpecies.FISH -> SpeciesPaletteColors(
-      bodyHex = 0xFF57C4D8,
-      shadowHex = 0xFF3996AA,
-      bellyHex = 0xFFE8FAFF,
-      cheekHex = 0xFFF47C6A,
-      accentHex = 0xFFFF9B54,
+      bodyHex = 0xFFFF7A18,
+      shadowHex = 0xFFD94B0C,
+      bellyHex = 0xFFFFD166,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFFFA94D,
     )
     PetSpecies.MOUSE -> SpeciesPaletteColors(
-      bodyHex = 0xFFB8B4CC,
-      shadowHex = 0xFF8E8AA8,
-      bellyHex = 0xFFF7F5FC,
-      cheekHex = 0xFFF29BB2,
-      accentHex = 0xFF7B749C,
+      bodyHex = 0xFFA6A1B8,
+      shadowHex = 0xFF7B7591,
+      bellyHex = 0xFFD8D5E4,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFE53935,
     )
     PetSpecies.TURTLE -> SpeciesPaletteColors(
-      bodyHex = 0xFF82C97E,
-      shadowHex = 0xFF4B7F52,
-      bellyHex = 0xFFF4EFE0,
-      cheekHex = 0xFFF39C8D,
-      accentHex = 0xFFE5B353,
+      bodyHex = 0xFF6CC24A,
+      shadowHex = 0xFF48922E,
+      bellyHex = 0xFFD7C37A,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF2E7D32,
     )
     PetSpecies.BIRD -> SpeciesPaletteColors(
-      bodyHex = 0xFF6EC1E4,
-      shadowHex = 0xFF4798BC,
-      bellyHex = 0xFFF8FCFF,
-      cheekHex = 0xFFF48D7A,
-      accentHex = 0xFFF09837,
+      bodyHex = 0xFFFFD93D,
+      shadowHex = 0xFFE5A419,
+      bellyHex = 0xFFFFF3B0,
+      cheekHex = 0xFFFF9800,
+      accentHex = 0xFFFF9800,
     )
     PetSpecies.RABBIT -> SpeciesPaletteColors(
-      bodyHex = 0xFFFFF2E2,
-      shadowHex = 0xFFDFC7AF,
+      bodyHex = 0xFFFFF4F6,
+      shadowHex = 0xFFE4CFD4,
       bellyHex = 0xFFFFFFFF,
-      cheekHex = 0xFFF39AA8,
-      accentHex = 0xFFE87E90,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFEC609A,
+    )
+    PetSpecies.ALIEN -> SpeciesPaletteColors(
+      bodyHex = 0xFF6FE34B,
+      shadowHex = 0xFF43B02A,
+      bellyHex = 0xFFB8F59E,
+      cheekHex = 0xFF4A258C,
+      accentHex = 0xFF7B4AE2,
     )
   }
 
@@ -1259,14 +455,25 @@ object PixelSpriteAtlas {
     val accent = c?.accentHex ?: palette.accentHex
     return when (ch) {
       '.' -> null
-      'O' -> 0xFF2D241E
+      'O' -> 0xFF1F1A24
       'B' -> body
       'S' -> shadow
       'L' -> belly
       'C' -> cheek
       'A' -> accent
-      'E' -> 0xFF2D241E
-      'W' -> if (sleeping) body else 0xFFFFFFFF
+      'E' -> 0xFF1A161E
+      'I' -> if (sleeping) body else 0xFFFFFFFF
+      'W' -> if (species == null && sleeping) body else 0xFFFFFBF4
+      'R' -> 0xFFE53935
+      'Y' -> 0xFFFFD54F
+      'U' -> 0xFF2979FF
+      'T' -> 0xFF4FC3F7
+      'P' -> 0xFF7B4AE2
+      'D' -> 0xFF4A258C
+      'K' -> if (sleeping) body else 0xFF7B4AE2
+      'Q' -> if (sleeping) 0xFF1F1A24 else 0xFF4A258C
+      'V' -> 0xFF2E7D32
+      'N' -> 0xFF8D5524
       'H' -> accessoryColor
       'J' -> 0xFFFFF4D2
       'M' -> 0xFFE85D66
@@ -1500,6 +707,59 @@ fun PixelPetSprite(
   )
 
   val frame = if (actionBounce) 0 else tick.toInt() % 2
+  val spriteRes = PixelSpriteAtlas.spriteDrawableRes(snapshot.species, snapshot.stage)
+
+  if (spriteRes != null) {
+    val bitmap = ImageBitmap.imageResource(id = spriteRes)
+    Canvas(modifier = modifier) {
+      val bmpW = bitmap.width.toFloat().coerceAtLeast(1f)
+      val bmpH = bitmap.height.toFloat().coerceAtLeast(1f)
+      val fitScale = minOf(size.width / bmpW, size.height / bmpH)
+      val dstW = (bmpW * fitScale).roundToInt().coerceAtLeast(1)
+      val dstH = (bmpH * fitScale).roundToInt().coerceAtLeast(1)
+      val dstX = ((size.width - dstW) / 2f).roundToInt()
+      val hopPx = when {
+        snapshot.sleeping -> 0
+        actionBounce -> (size.height * 0.08f).roundToInt()
+        frame == 1 -> (size.height * 0.03f).roundToInt()
+        else -> 0
+      }
+      val dstY = (size.height - dstH).roundToInt() - hopPx
+      val tiltDeg = when {
+        snapshot.sleeping -> 0f
+        actionBounce -> -2.2f
+        frame == 1 -> 1.8f
+        else -> -0.8f
+      }
+      val sleepColorFilter = if (snapshot.sleeping) {
+        ColorFilter.tint(Color(0xFFA2B3D0), BlendMode.Modulate)
+      } else null
+
+      withTransform({
+        scale(
+          scaleX = if (flipHorizontal) -1f else 1f,
+          scaleY = if (snapshot.sleeping) 0.94f else 1f,
+          pivot = Offset(size.width / 2f, size.height),
+        )
+        if (tiltDeg != 0f) {
+          rotate(degrees = tiltDeg, pivot = Offset(size.width / 2f, size.height))
+        }
+      }) {
+        drawImage(
+          image = bitmap,
+          srcOffset = IntOffset.Zero,
+          srcSize = IntSize(bitmap.width, bitmap.height),
+          dstOffset = IntOffset(dstX, dstY),
+          dstSize = IntSize(dstW, dstH),
+          alpha = if (snapshot.sleeping) 0.88f else 1f,
+          colorFilter = sleepColorFilter,
+          filterQuality = FilterQuality.None,
+        )
+      }
+    }
+    return
+  }
+
   val grid = PixelSpriteAtlas.baseGrid(
     stage = snapshot.stage,
     frame = frame,
@@ -1514,8 +774,8 @@ fun PixelPetSprite(
     ?: 0xFFE06D53
 
   Canvas(modifier = modifier) {
-    val cols = 16
-    val rows = 16
+    val rows = grid.size
+    val cols = grid.firstOrNull()?.length ?: 16
     val cell = (size.minDimension / cols).coerceAtLeast(1f)
     val startX = (size.width - cell * cols) / 2f
     val yHopOffset = if (actionBounce) -cell * 0.8f else 0f

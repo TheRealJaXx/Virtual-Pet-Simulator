@@ -62,6 +62,8 @@ class PetLocalCache(private val context: Context) {
     val GUEST_TEST_MODE = booleanPreferencesKey("guest_test_mode")
     val LOCAL_PIN_SALT = stringPreferencesKey("local_reset_pin_salt")
     val LOCAL_PIN_HASH = stringPreferencesKey("local_reset_pin_hash")
+    val DEV_TIME_OFFSET_MILLIS = longPreferencesKey("dev_time_offset_millis")
+    val DEV_BAKED_OFFSET_MILLIS = longPreferencesKey("dev_baked_offset_millis")
   }
 
   val nightLampFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
@@ -105,6 +107,44 @@ class PetLocalCache(private val context: Context) {
   suspend fun setEggStartMillis(millis: Long) {
     context.petCacheStore.edit { prefs ->
       prefs[Keys.EGG_START_MILLIS] = millis
+    }
+  }
+
+  val timeOffsetMillisFlow: Flow<Long> = context.petCacheStore.data.map { prefs ->
+    prefs[Keys.DEV_TIME_OFFSET_MILLIS] ?: 0L
+  }
+
+  val bakedOffsetMillisFlow: Flow<Long> = context.petCacheStore.data.map { prefs ->
+    prefs[Keys.DEV_BAKED_OFFSET_MILLIS] ?: 0L
+  }
+
+  suspend fun readTimeOffsetMillis(): Long =
+    context.petCacheStore.data.first()[Keys.DEV_TIME_OFFSET_MILLIS] ?: 0L
+
+  suspend fun readBakedOffsetMillis(): Long =
+    context.petCacheStore.data.first()[Keys.DEV_BAKED_OFFSET_MILLIS] ?: 0L
+
+  suspend fun currentVirtualTimeMillis(): Long =
+    System.currentTimeMillis() + readTimeOffsetMillis()
+
+  suspend fun advanceTimeOffset(deltaMillis: Long) {
+    if (deltaMillis <= 0L) return
+    context.petCacheStore.edit { prefs ->
+      val current = prefs[Keys.DEV_TIME_OFFSET_MILLIS] ?: 0L
+      prefs[Keys.DEV_TIME_OFFSET_MILLIS] = (current + deltaMillis).coerceAtLeast(0L)
+    }
+  }
+
+  suspend fun markBakedOffsetMatchesCurrentTimeOffset() {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.DEV_BAKED_OFFSET_MILLIS] = prefs[Keys.DEV_TIME_OFFSET_MILLIS] ?: 0L
+    }
+  }
+
+  suspend fun resetTimeOffset() {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.DEV_TIME_OFFSET_MILLIS] = 0L
+      prefs[Keys.DEV_BAKED_OFFSET_MILLIS] = 0L
     }
   }
 
@@ -255,6 +295,8 @@ class PetLocalCache(private val context: Context) {
         prefs[Keys.LOCAL_PIN_SALT] = pinSalt
         prefs[Keys.LOCAL_PIN_HASH] = pinHash
       }
+      prefs[Keys.DEV_TIME_OFFSET_MILLIS] = 0L
+      prefs[Keys.DEV_BAKED_OFFSET_MILLIS] = 0L
       prefs[Keys.REVISION] = System.currentTimeMillis()
     }
   }

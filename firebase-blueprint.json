@@ -15,7 +15,7 @@
         },
         "species": {
           "type": "string",
-          "enum": ["DOG", "CAT", "FISH", "MOUSE", "TURTLE", "BIRD", "RABBIT"],
+          "enum": ["DOG", "CAT", "FISH", "MOUSE", "TURTLE", "BIRD", "RABBIT", "ALIEN"],
           "description": "Chosen creature species."
         },
         "speciesPalette": {

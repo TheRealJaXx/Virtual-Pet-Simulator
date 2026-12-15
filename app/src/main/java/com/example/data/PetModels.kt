@@ -44,10 +44,10 @@ data class PetProfile(
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun toSnapshot(): PetSnapshot {
+  fun toSnapshot(bakedOffsetMillis: Long = 0L): PetSnapshot {
     val now = System.currentTimeMillis()
     val createdMillis = createdAt?.toDate()?.time ?: now
-    val updatedMillis = updatedAt?.toDate()?.time ?: now
+    val updatedMillis = (updatedAt?.toDate()?.time ?: now) + bakedOffsetMillis
     return PetSnapshot(
       name = name.ifBlank { "Mochi" },
       species = PetSpecies.fromNameOrDefault(species),

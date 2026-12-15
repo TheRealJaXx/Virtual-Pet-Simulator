@@ -163,10 +163,12 @@ private fun MainShell(
   val activePet = (petState as? UiState.Success)?.data
   val localCache = remember(context) { PetLocalCache(context.applicationContext) }
   val eggStartMillis by localCache.eggStartMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
+  val timeOffsetMillis by localCache.timeOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
+  val bakedOffsetMillis by localCache.bakedOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
 
   LaunchedEffect(activePet?.stage, eggStartMillis) {
     if (activePet?.stage == EvolutionStage.EGG.name && eggStartMillis <= 0L) {
-      localCache.ensureEggStartMillis(System.currentTimeMillis())
+      localCache.ensureEggStartMillis(localCache.currentVirtualTimeMillis())
     }
   }
 
@@ -199,8 +201,16 @@ private fun MainShell(
               floatingPopup = floatingPopup,
               evolvedTo = evolvedTo,
               eggStartMillis = eggStartMillis,
+              timeOffsetMillis = timeOffsetMillis,
+              bakedOffsetMillis = bakedOffsetMillis,
               isBusy = isBusy,
               isGuestMode = isGuestMode,
+              onAdvanceTime = { deltaMillis ->
+                scope.launch { localCache.advanceTimeOffset(deltaMillis) }
+              },
+              onResetTimeOffset = {
+                scope.launch { localCache.resetTimeOffset() }
+              },
               onSaveResetPin = petViewModel::saveResetPin,
               onResetPetWithPin = petViewModel::resetPetWithPin,
               onHatchPet = petViewModel::hatchPet,

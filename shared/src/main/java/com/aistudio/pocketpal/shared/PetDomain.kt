@@ -13,7 +13,8 @@ enum class PetSpecies(
   MOUSE("Mouse", SpeciesPalette.LAVENDER_MIST),
   TURTLE("Turtle", SpeciesPalette.SAGE_MOSS),
   BIRD("Bird", SpeciesPalette.CREAM_HONEY),
-  RABBIT("Rabbit", SpeciesPalette.BERRY_PEACH);
+  RABBIT("Rabbit", SpeciesPalette.BERRY_PEACH),
+  ALIEN("Alien", SpeciesPalette.SAGE_MOSS);
 
   companion object {
     fun fromNameOrDefault(raw: String?): PetSpecies =
@@ -451,11 +452,12 @@ object StatDecayEngine {
     }
 
     val effectiveHours = min(elapsedMinutes / 60f, 24f)
-    val hungerDrop = if (elapsedMinutes >= 5) (effectiveHours * 3.5f).toInt() else 0
+    val hungerPerHour = hungerDecayPerHourForStage(snapshot.stage)
+    val hungerDrop = if (elapsedMinutes >= 5) (effectiveHours * hungerPerHour).toInt() else 0
     val hygieneDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
     val happinessDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
 
-    val newHunger = max(10, snapshot.hunger - hungerDrop)
+    val newHunger = max(0, snapshot.hunger - hungerDrop)
     val newHygiene = max(10, snapshot.hygiene - hygieneDrop)
     val newEnergy = if (elapsedMinutes >= 5) {
       if (snapshot.sleeping) {
@@ -529,21 +531,39 @@ object StatDecayEngine {
     )
   }
 
+  fun hungerDecayPerHourForStage(stage: EvolutionStage): Float = when (stage) {
+    EvolutionStage.EGG -> 0f
+    EvolutionStage.BABY -> 6.5f
+    EvolutionStage.TEEN -> 4.0f
+    EvolutionStage.ADULT -> 2.2f
+  }
+
+  fun hungerGainForStage(baseGain: Int, stage: EvolutionStage): Int {
+    val multiplier = when (stage) {
+      EvolutionStage.EGG, EvolutionStage.BABY -> 1.6f
+      EvolutionStage.TEEN -> 1.0f
+      EvolutionStage.ADULT -> 0.65f
+    }
+    return (baseGain * multiplier).toInt().coerceAtLeast(1)
+  }
+
   fun completeEggHatch(
     snapshot: PetSnapshot,
     nowMillis: Long,
   ): CareActionOutcome {
     val baby = snapshot.copy(
       stage = EvolutionStage.BABY,
-      hunger = 80,
-      hygiene = 95,
-      energy = 90,
-      happiness = 95,
+      hunger = 0,
+      hygiene = 0,
+      energy = 100,
+      happiness = 0,
       health = 100,
+      education = 0,
+      music = 0,
       poopPresent = false,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = nowMillis,
-      lowHungerSinceMillis = 0L,
+      lowHungerSinceMillis = nowMillis,
       sick = false,
       sleeping = false,
       updatedAtMillis = nowMillis,
@@ -562,7 +582,8 @@ object StatDecayEngine {
     nowMillis: Long,
   ): CareActionOutcome {
     val base = applyElapsedDecay(snapshot, nowMillis)
-    val nextHunger = min(100, base.hunger + food.hungerGain)
+    val scaledHungerGain = hungerGainForStage(food.hungerGain, base.stage)
+    val nextHunger = min(100, base.hunger + scaledHungerGain)
     val next = base.copy(
       hunger = nextHunger,
       happiness = min(100, base.happiness + food.happinessGain),
@@ -687,6 +708,75 @@ object StatDecayEngine {
       coinsGained = 0,
       evolvedTo = evolvedTo,
       logTitle = title,
+    )
+  }
+}
+
+enum class CheatInput {
+  SWIPE_UP,
+  SWIPE_DOWN,
+  SWIPE_LEFT,
+  SWIPE_RIGHT,
+  BTN_BACK,
+  BTN_LEFT,
+  BTN_RIGHT,
+  BTN_ENTER,
+}
+
+class DevClockCheatDetector {
+  private var matchedLength: Int = 0
+
+  val currentProgress: Int
+    get() = matchedLength
+
+  fun reset() {
+    matchedLength = 0
+  }
+
+  fun onInput(input: CheatInput): Boolean {
+    if (TARGET_SEQUENCE[matchedLength] == input) {
+      matchedLength++
+      if (matchedLength == TARGET_SEQUENCE.size) {
+        matchedLength = 0
+        return true
+      }
+      return false
+    }
+
+    // Fallback to longest matching prefix ending with `input`
+    for (candidateLen in matchedLength downTo 1) {
+      if (TARGET_SEQUENCE[candidateLen - 1] == input) {
+        var prefixMatches = true
+        for (i in 0 until (candidateLen - 1)) {
+          val targetIdx = matchedLength - (candidateLen - 1) + i
+          if (TARGET_SEQUENCE[i] != TARGET_SEQUENCE[targetIdx]) {
+            prefixMatches = false
+            break
+          }
+        }
+        if (prefixMatches) {
+          matchedLength = candidateLen
+          return false
+        }
+      }
+    }
+    matchedLength = 0
+    return false
+  }
+
+  companion object {
+    val TARGET_SEQUENCE: List<CheatInput> = listOf(
+      CheatInput.SWIPE_UP,
+      CheatInput.SWIPE_UP,
+      CheatInput.SWIPE_DOWN,
+      CheatInput.SWIPE_DOWN,
+      CheatInput.SWIPE_LEFT,
+      CheatInput.SWIPE_RIGHT,
+      CheatInput.SWIPE_LEFT,
+      CheatInput.SWIPE_RIGHT,
+      CheatInput.BTN_LEFT,
+      CheatInput.BTN_RIGHT,
+      CheatInput.BTN_ENTER,
     )
   }
 }

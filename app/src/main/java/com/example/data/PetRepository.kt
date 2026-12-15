@@ -65,12 +65,14 @@ class PetRepository(
               DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
             )
             if (profile != null) {
+              val virtualNow = localCache.currentVirtualTimeMillis()
+              val bakedOffset = localCache.readBakedOffsetMillis()
               val decayed = StatDecayEngine.applyElapsedDecay(
-                profile.toSnapshot(),
-                System.currentTimeMillis(),
+                profile.toSnapshot(bakedOffset),
+                virtualNow,
               )
               if (decayed.stage == EvolutionStage.EGG) {
-                localCache.ensureEggStartMillis(System.currentTimeMillis())
+                localCache.ensureEggStartMillis(virtualNow)
               }
               localCache.saveSnapshot(decayed)
             }
@@ -139,13 +141,13 @@ class PetRepository(
         stage = EvolutionStage.EGG.name,
         xp = 0L,
         coins = 60L,
-        hunger = 80L,
-        hygiene = 95L,
-        energy = 90L,
-        happiness = 95L,
+        hunger = 0L,
+        hygiene = 0L,
+        energy = 100L,
+        happiness = 0L,
         health = 100L,
-        education = 50L,
-        music = 50L,
+        education = 0L,
+        music = 0L,
         sleeping = false,
         poopPresent = false,
         poopCreatedAtMillis = 0L,
@@ -160,6 +162,7 @@ class PetRepository(
         lastCheckInEpochDay = 0L,
       )
 
+      localCache.resetTimeOffset()
       localCache.setEggStartMillis(nowMillis)
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
         .set(profile.toCreateMap())
@@ -189,9 +192,11 @@ class PetRepository(
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
+      val virtualNow = localCache.currentVirtualTimeMillis()
+      val bakedOffset = localCache.readBakedOffsetMillis()
       val outcome = StatDecayEngine.completeEggHatch(
-        snapshot = currentPet.toSnapshot(),
-        nowMillis = System.currentTimeMillis(),
+        snapshot = currentPet.toSnapshot(bakedOffset),
+        nowMillis = virtualNow,
       )
       val s = outcome.updated
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
@@ -203,17 +208,20 @@ class PetRepository(
             "energy" to s.energy.toLong(),
             "happiness" to s.happiness.toLong(),
             "health" to s.health.toLong(),
+            "education" to s.education.toLong(),
+            "music" to s.music.toLong(),
             "sleeping" to false,
             "poopPresent" to false,
             "poopCreatedAtMillis" to 0L,
             "lastPoopAtMillis" to s.lastPoopAtMillis,
-            "lowHungerSinceMillis" to 0L,
+            "lowHungerSinceMillis" to s.lowHungerSinceMillis,
             "sick" to false,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )
         .await()
 
+      localCache.markBakedOffsetMatchesCurrentTimeOffset()
       localCache.setEggStartMillis(0L)
       appendLog(
         userId = uid,
@@ -240,10 +248,12 @@ class PetRepository(
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
+      val virtualNow = localCache.currentVirtualTimeMillis()
+      val bakedOffset = localCache.readBakedOffsetMillis()
       val outcome = StatDecayEngine.applyCareAction(
-        snapshot = currentPet.toSnapshot(),
+        snapshot = currentPet.toSnapshot(bakedOffset),
         action = action,
-        nowMillis = System.currentTimeMillis(),
+        nowMillis = virtualNow,
       )
       val s = outcome.updated
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
@@ -269,6 +279,7 @@ class PetRepository(
           )
         )
         .await()
+      localCache.markBakedOffsetMatchesCurrentTimeOffset()
 
       appendLog(
         userId = uid,
@@ -304,10 +315,12 @@ class PetRepository(
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
+      val virtualNow = localCache.currentVirtualTimeMillis()
+      val bakedOffset = localCache.readBakedOffsetMillis()
       val outcome = StatDecayEngine.applyFoodItem(
-        snapshot = currentPet.toSnapshot(),
+        snapshot = currentPet.toSnapshot(bakedOffset),
         food = food,
-        nowMillis = System.currentTimeMillis(),
+        nowMillis = virtualNow,
       )
       val s = outcome.updated
       db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
@@ -331,6 +344,7 @@ class PetRepository(
           )
         )
         .await()
+      localCache.markBakedOffsetMatchesCurrentTimeOffset()
 
       appendLog(
         userId = uid,
@@ -367,9 +381,10 @@ class PetRepository(
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
-      val nowMillis = System.currentTimeMillis()
+      val nowMillis = localCache.currentVirtualTimeMillis()
+      val bakedOffset = localCache.readBakedOffsetMillis()
       val safeCoins = coinsEarned.coerceIn(0, 500)
-      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), nowMillis)
+      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(bakedOffset), nowMillis)
       val newCoins = (snap.coins + safeCoins).coerceAtMost(1_000_000)
       val newHappiness = (snap.happiness + 16).coerceAtMost(100)
       val nextStage = EvolutionStage.stageForAge(snap.ageDays(nowMillis), snap.stage)
@@ -386,6 +401,7 @@ class PetRepository(
           )
         )
         .await()
+      localCache.markBakedOffsetMatchesCurrentTimeOffset()
 
       appendLog(
         userId = uid,
@@ -427,7 +443,9 @@ class PetRepository(
     val path = "users/$userId/pet/$PET_DOC_ID"
     return try {
       val uid = requireUserId(userId)
-      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
+      val virtualNow = localCache.currentVirtualTimeMillis()
+      val bakedOffset = localCache.readBakedOffsetMillis()
+      val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(bakedOffset), virtualNow)
       val newCoins = (snap.coins + 25).coerceAtMost(1_000_000)
       val newHunger = (snap.hunger + 12).coerceAtMost(100)
       val newHappiness = (snap.happiness + 12).coerceAtMost(100)
@@ -442,6 +460,7 @@ class PetRepository(
           )
         )
         .await()
+      localCache.markBakedOffsetMatchesCurrentTimeOffset()
 
       appendLog(
         userId = uid,

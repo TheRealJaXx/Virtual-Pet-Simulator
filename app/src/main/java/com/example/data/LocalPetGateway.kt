@@ -48,13 +48,13 @@ class LocalPetGateway(
       stage = EvolutionStage.EGG.name,
       xp = 0L,
       coins = 60L,
-      hunger = 80L,
-      hygiene = 95L,
-      energy = 90L,
-      happiness = 95L,
+      hunger = 0L,
+      hygiene = 0L,
+      energy = 100L,
+      happiness = 0L,
       health = 100L,
-      education = 50L,
-      music = 50L,
+      education = 0L,
+      music = 0L,
       sleeping = false,
       poopPresent = false,
       poopCreatedAtMillis = 0L,
@@ -70,6 +70,7 @@ class LocalPetGateway(
       createdAt = now,
       updatedAt = now,
     )
+    localCache.resetTimeOffset()
     localCache.setEggStartMillis(nowMillis)
     saveAndSync(profile)
     localCache.appendLocalLog(
@@ -89,9 +90,11 @@ class LocalPetGateway(
     userId: String,
     currentPet: PetProfile,
   ): Result<Unit> = try {
+    val virtualNow = localCache.currentVirtualTimeMillis()
+    val bakedOffset = localCache.readBakedOffsetMillis()
     val outcome = StatDecayEngine.completeEggHatch(
-      snapshot = currentPet.toSnapshot(),
-      nowMillis = System.currentTimeMillis(),
+      snapshot = currentPet.toSnapshot(bakedOffset),
+      nowMillis = virtualNow,
     )
     val s = outcome.updated
     val updated = currentPet.copy(
@@ -101,14 +104,17 @@ class LocalPetGateway(
       energy = s.energy.toLong(),
       happiness = s.happiness.toLong(),
       health = s.health.toLong(),
+      education = s.education.toLong(),
+      music = s.music.toLong(),
       sleeping = false,
       poopPresent = false,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = s.lastPoopAtMillis,
-      lowHungerSinceMillis = 0L,
+      lowHungerSinceMillis = s.lowHungerSinceMillis,
       sick = false,
       updatedAt = Timestamp(Date()),
     )
+    localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updated)
     localCache.setEggStartMillis(0L)
     localCache.appendLocalLog(
@@ -129,10 +135,12 @@ class LocalPetGateway(
     currentPet: PetProfile,
     action: PetCareAction,
   ): Result<CareActionOutcome> = try {
+    val virtualNow = localCache.currentVirtualTimeMillis()
+    val bakedOffset = localCache.readBakedOffsetMillis()
     val outcome = StatDecayEngine.applyCareAction(
-      snapshot = currentPet.toSnapshot(),
+      snapshot = currentPet.toSnapshot(bakedOffset),
       action = action,
-      nowMillis = System.currentTimeMillis(),
+      nowMillis = virtualNow,
     )
     val s = outcome.updated
     val updatedProfile = currentPet.copy(
@@ -154,6 +162,7 @@ class LocalPetGateway(
       sick = s.sick,
       updatedAt = Timestamp(Date()),
     )
+    localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updatedProfile)
     localCache.appendLocalLog(
       actionType = action.wireName,
@@ -181,10 +190,12 @@ class LocalPetGateway(
     currentPet: PetProfile,
     food: FoodItem,
   ): Result<CareActionOutcome> = try {
+    val virtualNow = localCache.currentVirtualTimeMillis()
+    val bakedOffset = localCache.readBakedOffsetMillis()
     val outcome = StatDecayEngine.applyFoodItem(
-      snapshot = currentPet.toSnapshot(),
+      snapshot = currentPet.toSnapshot(bakedOffset),
       food = food,
-      nowMillis = System.currentTimeMillis(),
+      nowMillis = virtualNow,
     )
     val s = outcome.updated
     val updatedProfile = currentPet.copy(
@@ -204,6 +215,7 @@ class LocalPetGateway(
       sick = s.sick,
       updatedAt = Timestamp(Date()),
     )
+    localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updatedProfile)
     localCache.appendLocalLog(
       actionType = PetCareAction.FEED.wireName,
@@ -232,9 +244,10 @@ class LocalPetGateway(
     gameName: String,
     coinsEarned: Int,
   ): Result<EvolutionStage?> = try {
-    val nowMillis = System.currentTimeMillis()
+    val nowMillis = localCache.currentVirtualTimeMillis()
+    val bakedOffset = localCache.readBakedOffsetMillis()
     val safeCoins = coinsEarned.coerceIn(0, 500)
-    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), nowMillis)
+    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(bakedOffset), nowMillis)
     val newCoins = (snap.coins + safeCoins).coerceAtMost(1_000_000)
     val newHappiness = (snap.happiness + 16).coerceAtMost(100)
     val nextStage = EvolutionStage.stageForAge(snap.ageDays(nowMillis), snap.stage)
@@ -247,6 +260,7 @@ class LocalPetGateway(
       sleeping = false,
       updatedAt = Timestamp(Date()),
     )
+    localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updated)
     localCache.appendLocalLog(
       actionType = "MINI_GAME",
@@ -273,13 +287,16 @@ class LocalPetGateway(
     userId: String,
     currentPet: PetProfile,
   ): Result<Unit> = try {
-    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(), System.currentTimeMillis())
+    val virtualNow = localCache.currentVirtualTimeMillis()
+    val bakedOffset = localCache.readBakedOffsetMillis()
+    val snap = StatDecayEngine.applyElapsedDecay(currentPet.toSnapshot(bakedOffset), virtualNow)
     val updated = currentPet.copy(
       coins = (snap.coins + 25).coerceAtMost(1_000_000).toLong(),
       hunger = (snap.hunger + 12).coerceAtMost(100).toLong(),
       happiness = (snap.happiness + 12).coerceAtMost(100).toLong(),
       updatedAt = Timestamp(Date()),
     )
+    localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updated)
     localCache.appendLocalLog(
       actionType = "REWARD_AD",

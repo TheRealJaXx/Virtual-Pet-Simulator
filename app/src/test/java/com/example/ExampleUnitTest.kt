@@ -80,19 +80,46 @@ class ExampleUnitTest {
     assertEquals(PetSpecies.RABBIT, outcome.updated.species)
     assertEquals(0, outcome.coinsGained)
     assertEquals(60, outcome.updated.coins)
+    assertEquals(100, outcome.updated.health)
+    assertEquals(100, outcome.updated.energy)
+    assertEquals(0, outcome.updated.hunger)
+    assertEquals(0, outcome.updated.hygiene)
+    assertEquals(0, outcome.updated.happiness)
+    assertEquals(0, outcome.updated.education)
+    assertEquals(0, outcome.updated.music)
   }
 
   @Test
-  fun allSevenSpeciesAndEggGridsAreExactSixteenBySixteen() {
-    assertEquals(7, PetSpecies.entries.size)
+  fun allEightSpeciesAndEggGridsHaveExactDimensionsAndValidTokens() {
+    assertEquals(8, PetSpecies.entries.size)
+    assertTrue(PetSpecies.entries.contains(PetSpecies.ALIEN))
+    val accessoryIds = listOf(
+      "sprout_clip", "tiny_beret", "golden_crown",
+      "star_glasses", "cozy_scarf", "retro_headphones",
+    )
+    for (id in accessoryIds) {
+      val overlay = PixelSpriteAtlas.accessoryOverlay(id)
+      assertNotNull(overlay)
+      assertEquals(24, overlay!!.size)
+      overlay.forEach { assertEquals(24, it.length) }
+    }
     for (species in PetSpecies.entries) {
       for (stage in EvolutionStage.entries) {
+        val expectedDim = if (stage == EvolutionStage.EGG) 16 else 24
         for (frame in 0..1) {
           for (crack in 0..2) {
             val grid = PixelSpriteAtlas.baseGrid(stage, frame, sleeping = false, species = species, eggCrackLevel = crack)
-            assertEquals("$species $stage grid must have 16 rows", 16, grid.size)
+            assertEquals("$species $stage grid must have $expectedDim rows", expectedDim, grid.size)
             grid.forEachIndexed { idx, row ->
-              assertEquals("$species $stage frame=$frame crack=$crack row=$idx must have width 16", 16, row.length)
+              assertEquals("$species $stage frame=$frame crack=$crack row=$idx must have width $expectedDim", expectedDim, row.length)
+              row.forEach { ch ->
+                if (ch != '.') {
+                  assertNotNull(
+                    "Unknown pixel token '$ch' in $species $stage",
+                    PixelSpriteAtlas.resolvePixelArgb(ch, species.defaultPalette, sleeping = false, accessoryColor = 0xFFE06D53L, species = species),
+                  )
+                }
+              }
             }
           }
         }
@@ -100,6 +127,39 @@ class ExampleUnitTest {
     }
     assertEquals(16, PixelSpriteAtlas.randomQuestionGrid.size)
     PixelSpriteAtlas.randomQuestionGrid.forEach { assertEquals(16, it.length) }
+
+    val seenDrawables = mutableSetOf<Int>()
+    for (species in PetSpecies.entries) {
+      assertNull(PixelSpriteAtlas.spriteDrawableRes(species, EvolutionStage.EGG))
+      for (stage in listOf(EvolutionStage.BABY, EvolutionStage.TEEN, EvolutionStage.ADULT)) {
+        val resId = PixelSpriteAtlas.spriteDrawableRes(species, stage)
+        assertNotNull("$species $stage must map to a sprite sheet drawable", resId)
+        assertTrue("$species $stage drawable ID must be unique", seenDrawables.add(resId!!))
+      }
+    }
+    assertEquals(24, seenDrawables.size)
+  }
+
+  @Test
+  fun babyNeedsLessFoodPerFeedButGetsHungryFasterThanOlderStages() {
+    val start = 10_000_000_000L
+    val chicken = FoodCatalog.findById("chicken")!!
+    val baby = PetSnapshot(stage = EvolutionStage.BABY, hunger = 20, lastPoopAtMillis = start, createdAtMillis = start, updatedAtMillis = start)
+    val teen = baby.copy(stage = EvolutionStage.TEEN)
+    val adult = baby.copy(stage = EvolutionStage.ADULT)
+
+    val babyGain = StatDecayEngine.hungerGainForStage(chicken.hungerGain, EvolutionStage.BABY)
+    val teenGain = StatDecayEngine.hungerGainForStage(chicken.hungerGain, EvolutionStage.TEEN)
+    val adultGain = StatDecayEngine.hungerGainForStage(chicken.hungerGain, EvolutionStage.ADULT)
+    assertTrue("Baby should fill up with less food than Teen", babyGain > teenGain)
+    assertTrue("Teen should fill up with less food than Adult", teenGain > adultGain)
+
+    val afterFourHours = start + 4 * 3_600_000L
+    val babyAfter = StatDecayEngine.applyElapsedDecay(baby.copy(hunger = 80), afterFourHours)
+    val teenAfter = StatDecayEngine.applyElapsedDecay(teen.copy(hunger = 80), afterFourHours)
+    val adultAfter = StatDecayEngine.applyElapsedDecay(adult.copy(hunger = 80), afterFourHours)
+    assertTrue("Baby should get hungry faster than Teen", babyAfter.hunger < teenAfter.hunger)
+    assertTrue("Teen should get hungry faster than Adult", teenAfter.hunger < adultAfter.hunger)
   }
 
   @Test
@@ -185,5 +245,31 @@ class ExampleUnitTest {
     assertTrue(com.aistudio.pocketpal.shared.ResetPinCrypto.verifyPin("2580", first.saltHex, first.hashHex))
     assertFalse(com.aistudio.pocketpal.shared.ResetPinCrypto.verifyPin("0000", first.saltHex, first.hashHex))
     assertFalse(com.aistudio.pocketpal.shared.ResetPinCrypto.verifyPin("", first.saltHex, first.hashHex))
+  }
+
+  @Test
+  fun devClockCheatDetectorMatchesExactKonamiSequence() {
+    val detector = com.aistudio.pocketpal.shared.DevClockCheatDetector()
+    // Extra UP at the start must still recover cleanly
+    assertFalse(detector.onInput(com.aistudio.pocketpal.shared.CheatInput.SWIPE_DOWN))
+    assertFalse(detector.onInput(com.aistudio.pocketpal.shared.CheatInput.SWIPE_UP))
+
+    val exact = com.aistudio.pocketpal.shared.DevClockCheatDetector.TARGET_SEQUENCE
+    exact.forEachIndexed { idx, input ->
+      val result = detector.onInput(input)
+      if (idx == exact.lastIndex) {
+        assertTrue("Final ENTER input must unlock time travel backdoor", result)
+      } else {
+        assertFalse("Intermediate step $idx must not unlock", result)
+      }
+    }
+    assertEquals(0, detector.currentProgress)
+
+    // Wrong button before ENTER resets cleanly without unlocking
+    for (i in 0 until exact.lastIndex) {
+      assertFalse(detector.onInput(exact[i]))
+    }
+    assertFalse(detector.onInput(com.aistudio.pocketpal.shared.CheatInput.BTN_BACK))
+    assertEquals(0, detector.currentProgress)
   }
 }

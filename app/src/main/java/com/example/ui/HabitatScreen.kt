@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -102,6 +104,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.ActivityCircleNoSprite
 import com.aistudio.pocketpal.shared.ActivityCirclePetSprite
+import com.aistudio.pocketpal.shared.CheatInput
+import com.aistudio.pocketpal.shared.DevClockCheatDetector
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodCatalog
 import com.aistudio.pocketpal.shared.FoodCategory
@@ -155,8 +159,12 @@ fun HabitatScreen(
   floatingPopup: String?,
   evolvedTo: EvolutionStage?,
   eggStartMillis: Long,
+  timeOffsetMillis: Long = 0L,
+  bakedOffsetMillis: Long = 0L,
   isBusy: Boolean,
   isGuestMode: Boolean = false,
+  onAdvanceTime: (Long) -> Unit = {},
+  onResetTimeOffset: () -> Unit = {},
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onHatchPet: (String, PetSpecies) -> Unit,
@@ -229,24 +237,29 @@ fun HabitatScreen(
           }
         } else {
           var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-          LaunchedEffect(pet.stage, pet.updatedAt) {
+          LaunchedEffect(pet.stage, pet.updatedAt, timeOffsetMillis) {
             nowMillis = System.currentTimeMillis()
             while (true) {
               delay(30_000L)
               nowMillis = System.currentTimeMillis()
             }
           }
-          val liveSnapshot = remember(pet, nowMillis) {
-            StatDecayEngine.applyElapsedDecay(pet.toSnapshot(), nowMillis)
+          val effectiveNowMillis = nowMillis + timeOffsetMillis
+          val liveSnapshot = remember(pet, effectiveNowMillis, bakedOffsetMillis) {
+            StatDecayEngine.applyElapsedDecay(pet.toSnapshot(bakedOffsetMillis), effectiveNowMillis)
           }
           ActiveTamagotchiHabitat(
             snapshot = liveSnapshot,
             hasResetPin = hasResetPin,
             eggStartMillis = eggStartMillis,
+            timeOffsetMillis = timeOffsetMillis,
+            effectiveNowMillis = effectiveNowMillis,
             actionBounce = actionBounce,
             floatingPopup = floatingPopup,
             isBusy = isBusy,
             isGuestMode = isGuestMode,
+            onAdvanceTime = onAdvanceTime,
+            onResetTimeOffset = onResetTimeOffset,
             onSaveResetPin = onSaveResetPin,
             onResetPetWithPin = onResetPetWithPin,
             onCompleteEggHatch = onCompleteEggHatch,
@@ -303,6 +316,7 @@ private fun speciesWalkDurationMillis(species: PetSpecies): Int = when (species)
   PetSpecies.TURTLE -> 8200
   PetSpecies.BIRD -> 4000
   PetSpecies.RABBIT -> 4600
+  PetSpecies.ALIEN -> 4400
 }
 
 private fun speciesFrameDurationMillis(species: PetSpecies): Int = when (species) {
@@ -313,6 +327,7 @@ private fun speciesFrameDurationMillis(species: PetSpecies): Int = when (species
   PetSpecies.TURTLE -> 900
   PetSpecies.BIRD -> 340
   PetSpecies.RABBIT -> 480
+  PetSpecies.ALIEN -> 380
 }
 
 private fun speciesYOffsetPx(
@@ -329,6 +344,7 @@ private fun speciesYOffsetPx(
     PetSpecies.TURTLE -> -abs(sin(phase * 1.5f)) * 1.2f
     PetSpecies.BIRD -> -24f - abs(sin(phase * 3.5f)) * 9.0f
     PetSpecies.RABBIT -> -abs(sin(phase * 2.5f)).pow(0.75f) * 16.0f
+    PetSpecies.ALIEN -> -10f + sin(phase * 3.0f) * 6.5f
   }
   return dpOffset * densityScale
 }
@@ -491,7 +507,7 @@ private fun HatchOnboardingContent(
 ) {
   val haptic = LocalHapticFeedback.current
   val speciesList = remember { PetSpecies.entries }
-  val totalOptions = speciesList.size + 1 // 7 species + Random
+  val totalOptions = speciesList.size + 1 // 8 species + Random
   var selectedOptionIndex by remember { mutableIntStateOf(0) }
   var petName by remember { mutableStateOf("Mochi") }
 
@@ -605,9 +621,9 @@ private fun HatchOnboardingContent(
               .padding(top = 10.dp),
           ) {
             val label = if (currentSpecies == null) {
-              "8/8 • Random Surprise"
+              "$totalOptions/$totalOptions • Random Surprise"
             } else {
-              "${selectedOptionIndex + 1}/8 • ${currentSpecies.displayName}"
+              "${selectedOptionIndex + 1}/$totalOptions • ${currentSpecies.displayName}"
             }
             Text(
               text = label,
@@ -630,7 +646,7 @@ private fun HatchOnboardingContent(
                   .testTag("species_preview_random"),
               )
               Text(
-                text = "Picks one of the 7 pets for you",
+                text = "Picks one of the ${speciesList.size} pets for you",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
               )
@@ -644,7 +660,7 @@ private fun HatchOnboardingContent(
                 stage = EvolutionStage.BABY,
               )
             }
-            val spriteSize = 112.dp
+            val spriteSize = 114.dp
             val spritePx = with(density) { spriteSize.toPx() }
             val usableWidthPx = with(density) { (maxWidth - 28.dp).toPx() }
             val travelPx = (usableWidthPx - spritePx).coerceAtLeast(0f)
@@ -748,10 +764,14 @@ private fun ActiveTamagotchiHabitat(
   snapshot: PetSnapshot,
   hasResetPin: Boolean?,
   eggStartMillis: Long,
+  timeOffsetMillis: Long,
+  effectiveNowMillis: Long,
   actionBounce: Boolean,
   floatingPopup: String?,
   isBusy: Boolean,
   isGuestMode: Boolean,
+  onAdvanceTime: (Long) -> Unit,
+  onResetTimeOffset: () -> Unit,
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onCompleteEggHatch: () -> Unit,
@@ -768,11 +788,16 @@ private fun ActiveTamagotchiHabitat(
   }
   var showRenameDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
+  var showTimeTravelDialog by remember { mutableStateOf(false) }
+  val cheatDetector = remember { DevClockCheatDetector() }
 
   // Egg waiting (10s) -> hatching animation (5s) -> mini explosion (1.2s) -> baby hatched
   val currentIsBusy by rememberUpdatedState(isBusy)
   val currentOnCompleteEggHatch by rememberUpdatedState(onCompleteEggHatch)
-  var eggClockMillis by remember(snapshot.stage, eggStartMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+  val currentTimeOffsetMillis by rememberUpdatedState(timeOffsetMillis)
+  var eggClockMillis by remember(snapshot.stage, eggStartMillis, timeOffsetMillis) {
+    mutableLongStateOf(System.currentTimeMillis() + timeOffsetMillis)
+  }
   var fallbackEggStartMillis by remember(snapshot.stage) {
     mutableLongStateOf(
       if (snapshot.createdAtMillis > 0L) snapshot.createdAtMillis else System.currentTimeMillis()
@@ -783,7 +808,7 @@ private fun ActiveTamagotchiHabitat(
   LaunchedEffect(snapshot.stage, eggStartMillis) {
     if (snapshot.stage == EvolutionStage.EGG) {
       while (true) {
-        val now = System.currentTimeMillis()
+        val now = System.currentTimeMillis() + currentTimeOffsetMillis
         eggClockMillis = now
         val baseline = if (eggStartMillis > 0L) eggStartMillis else fallbackEggStartMillis
         val elapsed = (now - baseline).coerceAtLeast(0L)
@@ -1105,7 +1130,9 @@ private fun ActiveTamagotchiHabitat(
     }
   }
 
-  val ageYears = remember(snapshot.createdAtMillis) { snapshot.ageYears() }
+  val ageYears = remember(snapshot.createdAtMillis, effectiveNowMillis) {
+    snapshot.ageYears(effectiveNowMillis)
+  }
   val ageLabel = if (ageYears == 1) "1 yr" else "$ageYears yrs"
 
   Column(
@@ -1264,6 +1291,9 @@ private fun ActiveTamagotchiHabitat(
             val current = (lcdMode as? LcdMode.StatsViewer)?.page ?: 0
             lcdMode = LcdMode.StatsViewer(page = (current + 1) % 4)
           },
+          onCheatSwipe = { swipe ->
+            cheatDetector.onInput(swipe)
+          },
         )
 
         // Bottom 5 Selection Icons: Health, Cleanup, Stats, Shop, [Blank]
@@ -1285,33 +1315,61 @@ private fun ActiveTamagotchiHabitat(
             icon = Icons.AutoMirrored.Filled.ArrowBack,
             label = "Back",
             isPrimary = false,
-            onClick = handleBackButton,
+            onClick = {
+              cheatDetector.onInput(CheatInput.BTN_BACK)
+              handleBackButton()
+            },
             modifier = Modifier.weight(1f).testTag("tama_btn_back"),
           )
           HandheldButton(
             icon = Icons.Filled.ChevronLeft,
             label = "Left",
             isPrimary = false,
-            onClick = handleLeftButton,
+            onClick = {
+              cheatDetector.onInput(CheatInput.BTN_LEFT)
+              handleLeftButton()
+            },
             modifier = Modifier.weight(1f).testTag("tama_btn_left"),
           )
           HandheldButton(
             icon = Icons.Filled.ChevronRight,
             label = "Right",
             isPrimary = false,
-            onClick = handleRightButton,
+            onClick = {
+              cheatDetector.onInput(CheatInput.BTN_RIGHT)
+              handleRightButton()
+            },
             modifier = Modifier.weight(1f).testTag("tama_btn_right"),
           )
           HandheldButton(
             icon = Icons.Filled.CheckCircle,
             label = "Enter",
             isPrimary = true,
-            onClick = handleEnterButton,
+            onClick = {
+              if (cheatDetector.onInput(CheatInput.BTN_ENTER)) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                lcdMode = LcdMode.Idle
+                showTimeTravelDialog = true
+              } else {
+                handleEnterButton()
+              }
+            },
             modifier = Modifier.weight(1f).testTag("tama_btn_enter"),
           )
         }
       }
     }
+  }
+
+  if (showTimeTravelDialog) {
+    TimeTravelBackdoorDialog(
+      snapshot = snapshot,
+      ageLabel = ageLabel,
+      timeOffsetMillis = timeOffsetMillis,
+      onAdvanceTime = onAdvanceTime,
+      onResetTimeOffset = onResetTimeOffset,
+      onDismiss = { showTimeTravelDialog = false },
+    )
   }
 
   if (showRenameDialog) {
@@ -1650,10 +1708,42 @@ private fun TamagotchiLcdViewport(
   onFinishMiniGame: (String, Int) -> Unit,
   onPrevStatsPage: () -> Unit,
   onNextStatsPage: () -> Unit,
+  onCheatSwipe: (CheatInput) -> Unit,
 ) {
   val isLightsOffScreen = snapshot.sleeping && (lcdMode is LcdMode.Idle || lcdMode is LcdMode.NoAnimation)
   val effectiveLcdBg = if (isLightsOffScreen) Color(0xFF0D111C) else Color(roomTheme.lcdBgHex)
   val effectiveLcdFloor = if (isLightsOffScreen) Color(0xFF151B2B) else Color(roomTheme.lcdFloorHex).copy(alpha = 0.85f)
+  val density = LocalDensity.current
+  val swipeMinPx = with(density) { 24.dp.toPx() }
+  val cheatSwipeModifier = if (lcdMode !is LcdMode.SnackCatchGame) {
+    Modifier.pointerInput(Unit) {
+      var totalDx = 0f
+      var totalDy = 0f
+      detectDragGestures(
+        onDragStart = {
+          totalDx = 0f
+          totalDy = 0f
+        },
+        onDrag = { change, dragAmount ->
+          change.consume()
+          totalDx += dragAmount.x
+          totalDy += dragAmount.y
+        },
+        onDragEnd = {
+          if (abs(totalDx) >= swipeMinPx || abs(totalDy) >= swipeMinPx) {
+            val dir = if (abs(totalDy) >= abs(totalDx)) {
+              if (totalDy < 0f) CheatInput.SWIPE_UP else CheatInput.SWIPE_DOWN
+            } else {
+              if (totalDx < 0f) CheatInput.SWIPE_LEFT else CheatInput.SWIPE_RIGHT
+            }
+            onCheatSwipe(dir)
+          }
+        },
+      )
+    }
+  } else {
+    Modifier
+  }
 
   Box(
     modifier = Modifier
@@ -1662,6 +1752,7 @@ private fun TamagotchiLcdViewport(
       .clip(RoundedCornerShape(18.dp))
       .background(effectiveLcdBg)
       .border(2.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+      .then(cheatSwipeModifier)
       .testTag("pet_habitat_canvas"),
   ) {
     Image(
@@ -1798,6 +1889,12 @@ private fun TamagotchiLcdViewport(
             }
           }
         } else if (snapshot.sleeping) {
+          val sleepSpriteSize = when (snapshot.stage) {
+            EvolutionStage.BABY -> 98.dp
+            EvolutionStage.TEEN -> 118.dp
+            EvolutionStage.ADULT -> 136.dp
+            EvolutionStage.EGG -> 124.dp
+          }
           Row(
             modifier = Modifier
               .align(Alignment.BottomCenter)
@@ -1808,7 +1905,7 @@ private fun TamagotchiLcdViewport(
             PixelPetSprite(
               snapshot = snapshot,
               actionBounce = actionBounce,
-              modifier = Modifier.size(128.dp),
+              modifier = Modifier.size(sleepSpriteSize),
             )
             Text(
               text = "Zzz",
@@ -1825,7 +1922,12 @@ private fun TamagotchiLcdViewport(
               .padding(horizontal = 10.dp, vertical = 18.dp),
           ) {
             val density = LocalDensity.current
-            val spriteSize = 122.dp
+            val spriteSize = when (snapshot.stage) {
+              EvolutionStage.BABY -> 96.dp
+              EvolutionStage.TEEN -> 116.dp
+              EvolutionStage.ADULT -> 134.dp
+              EvolutionStage.EGG -> 124.dp
+            }
             val spritePx = with(density) { spriteSize.toPx() }
             val maxXPx = with(density) { maxWidth.toPx() }
             val maxTravelPx = (maxXPx - spritePx - if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f)
@@ -2000,8 +2102,9 @@ private fun TamagotchiLcdViewport(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                   )
+                  val scaledGain = StatDecayEngine.hungerGainForStage(food.hungerGain, snapshot.stage)
                   Text(
-                    text = "+${food.hungerGain} HGR",
+                    text = "+$scaledGain HGR",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                   )
@@ -2258,4 +2361,95 @@ private fun LocalTestModeBanner(
       }
     }
   }
+}
+
+@Composable
+private fun TimeTravelBackdoorDialog(
+  snapshot: PetSnapshot,
+  ageLabel: String,
+  timeOffsetMillis: Long,
+  onAdvanceTime: (Long) -> Unit,
+  onResetTimeOffset: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val totalSec = (timeOffsetMillis / 1000L).coerceAtLeast(0L)
+  val days = totalSec / 86_400L
+  val hours = (totalSec % 86_400L) / 3_600L
+  val mins = (totalSec % 3_600L) / 60L
+  val secs = totalSec % 60L
+  val offsetLabel = buildString {
+    append("+")
+    if (days > 0L) append("${days}d ")
+    if (hours > 0L || days > 0L) append("${hours}h ")
+    if (mins > 0L || hours > 0L || days > 0L) append("${mins}m") else append("${secs}s")
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Time Warp (Test)", style = MaterialTheme.typography.titleLarge) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Stage: ${snapshot.stage.displayName} ($ageLabel) • Offset: $offsetLabel",
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Fast-forward virtual time to test egg hatching, decay, poop, sickness, and evolutions:",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = { onAdvanceTime(10_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+10s") }
+          OutlinedButton(
+            onClick = { onAdvanceTime(30L * 60_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+30m") }
+          OutlinedButton(
+            onClick = { onAdvanceTime(3L * 3_600_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+3h") }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = { onAdvanceTime(6L * 3_600_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+6h") }
+          OutlinedButton(
+            onClick = { onAdvanceTime(86_400_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+1d") }
+          OutlinedButton(
+            onClick = { onAdvanceTime(7L * 86_400_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+7d") }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Button(
+            onClick = { onAdvanceTime(11L * 86_400_000L) },
+            modifier = Modifier.weight(1f),
+          ) { Text("+11d (Adult)") }
+          OutlinedButton(
+            onClick = onResetTimeOffset,
+            modifier = Modifier.weight(1f),
+          ) { Text("Reset Clock") }
+        }
+      }
+    },
+    confirmButton = {
+      Button(onClick = onDismiss) { Text("Done") }
+    },
+  )
 }

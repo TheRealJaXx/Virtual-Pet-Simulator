@@ -105,7 +105,7 @@ class ExampleUnitTest {
     }
     for (species in PetSpecies.entries) {
       for (stage in EvolutionStage.entries) {
-        val expectedDim = if (stage == EvolutionStage.EGG) 16 else 24
+        val expectedDim = if (stage == EvolutionStage.EGG) 16 else 32
         for (frame in 0..1) {
           for (crack in 0..2) {
             val grid = PixelSpriteAtlas.baseGrid(stage, frame, sleeping = false, species = species, eggCrackLevel = crack)
@@ -123,21 +123,15 @@ class ExampleUnitTest {
             }
           }
         }
+        if (stage != EvolutionStage.EGG) {
+          val frame0 = PixelSpriteAtlas.baseGrid(stage, frame = 0, sleeping = false, species = species)
+          val frame1 = PixelSpriteAtlas.baseGrid(stage, frame = 1, sleeping = false, species = species)
+          assertNotEquals("$species $stage must animate between frame 0 and frame 1", frame0, frame1)
+        }
       }
     }
     assertEquals(16, PixelSpriteAtlas.randomQuestionGrid.size)
     PixelSpriteAtlas.randomQuestionGrid.forEach { assertEquals(16, it.length) }
-
-    val seenDrawables = mutableSetOf<Int>()
-    for (species in PetSpecies.entries) {
-      assertNull(PixelSpriteAtlas.spriteDrawableRes(species, EvolutionStage.EGG))
-      for (stage in listOf(EvolutionStage.BABY, EvolutionStage.TEEN, EvolutionStage.ADULT)) {
-        val resId = PixelSpriteAtlas.spriteDrawableRes(species, stage)
-        assertNotNull("$species $stage must map to a sprite sheet drawable", resId)
-        assertTrue("$species $stage drawable ID must be unique", seenDrawables.add(resId!!))
-      }
-    }
-    assertEquals(24, seenDrawables.size)
   }
 
   @Test

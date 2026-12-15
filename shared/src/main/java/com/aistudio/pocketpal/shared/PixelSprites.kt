@@ -12,16 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import kotlin.math.roundToInt
 
 /**
  * Pixel grid legend (16x16 for Egg/Activity circles, 24x24 for Baby/Teen/Adult species):
@@ -292,44 +283,6 @@ object PixelSpriteAtlas {
     }
   }
 
-  /**
-   * High-detail pixel-art sprite sheet drawables extracted per species and evolution stage.
-   * All drawables naturally face RIGHT in 3/4 profile so mirroring when walking left turns the pet around.
-   */
-  fun spriteDrawableRes(species: PetSpecies, stage: EvolutionStage): Int? = when (stage) {
-    EvolutionStage.EGG -> null
-    EvolutionStage.BABY -> when (species) {
-      PetSpecies.CAT -> R.drawable.sprite_cat_baby
-      PetSpecies.DOG -> R.drawable.sprite_dog_baby
-      PetSpecies.MOUSE -> R.drawable.sprite_mouse_baby
-      PetSpecies.FISH -> R.drawable.sprite_fish_baby
-      PetSpecies.BIRD -> R.drawable.sprite_bird_baby
-      PetSpecies.TURTLE -> R.drawable.sprite_turtle_baby
-      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_baby
-      PetSpecies.ALIEN -> R.drawable.sprite_alien_baby
-    }
-    EvolutionStage.TEEN -> when (species) {
-      PetSpecies.CAT -> R.drawable.sprite_cat_teen
-      PetSpecies.DOG -> R.drawable.sprite_dog_teen
-      PetSpecies.MOUSE -> R.drawable.sprite_mouse_teen
-      PetSpecies.FISH -> R.drawable.sprite_fish_teen
-      PetSpecies.BIRD -> R.drawable.sprite_bird_teen
-      PetSpecies.TURTLE -> R.drawable.sprite_turtle_teen
-      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_teen
-      PetSpecies.ALIEN -> R.drawable.sprite_alien_teen
-    }
-    EvolutionStage.ADULT -> when (species) {
-      PetSpecies.CAT -> R.drawable.sprite_cat_adult
-      PetSpecies.DOG -> R.drawable.sprite_dog_adult
-      PetSpecies.MOUSE -> R.drawable.sprite_mouse_adult
-      PetSpecies.FISH -> R.drawable.sprite_fish_adult
-      PetSpecies.BIRD -> R.drawable.sprite_bird_adult
-      PetSpecies.TURTLE -> R.drawable.sprite_turtle_adult
-      PetSpecies.RABBIT -> R.drawable.sprite_rabbit_adult
-      PetSpecies.ALIEN -> R.drawable.sprite_alien_adult
-    }
-  }
-
   fun accessoryOverlay(accessoryId: String): List<String>? = when (accessoryId) {
     "sprout_clip" -> listOf(
       ".........JJ.JJ..........",
@@ -455,25 +408,36 @@ object PixelSpriteAtlas {
     val accent = c?.accentHex ?: palette.accentHex
     return when (ch) {
       '.' -> null
-      'O' -> 0xFF1F1A24
+      'O' -> 0xFF141424
       'B' -> body
       'S' -> shadow
       'L' -> belly
-      'C' -> cheek
+      'C' -> if (species != null) 0xFFF57CA6 else cheek
+      'c' -> 0xFFC94277
       'A' -> accent
-      'E' -> 0xFF1A161E
+      'E' -> if (species != null && sleeping) 0xFF423E56 else 0xFF14121E
       'I' -> if (sleeping) body else 0xFFFFFFFF
-      'W' -> if (species == null && sleeping) body else 0xFFFFFBF4
-      'R' -> 0xFFE53935
-      'Y' -> 0xFFFFD54F
-      'U' -> 0xFF2979FF
+      'W' -> if (species == null && sleeping) body else 0xFFFFFDF9
+      'w' -> 0xFFE1CDDA
+      'R' -> 0xFFE63D2E
+      'r' -> 0xFFA82124
+      'Y' -> 0xFFFFD230
+      'y' -> 0xFFF29A22
+      'U' -> 0xFF2E86EB
+      'b' -> 0xFF5CD6FF
       'T' -> 0xFF4FC3F7
-      'P' -> 0xFF7B4AE2
+      'P' -> if (species != null && sleeping) 0xFF3E355A else 0xFF854CE6
+      'p' -> 0xFF49238C
       'D' -> 0xFF4A258C
       'K' -> if (sleeping) body else 0xFF7B4AE2
       'Q' -> if (sleeping) 0xFF1F1A24 else 0xFF4A258C
       'V' -> 0xFF2E7D32
-      'N' -> 0xFF8D5524
+      'G' -> 0xFF78D638
+      'g' -> 0xFF48942B
+      'N' -> 0xFFD18F4E
+      'n' -> 0xFF8C522B
+      'F' -> 0xFFA6A4BD
+      'f' -> 0xFF6C6985
       'H' -> accessoryColor
       'J' -> 0xFFFFF4D2
       'M' -> 0xFFE85D66
@@ -707,59 +671,6 @@ fun PixelPetSprite(
   )
 
   val frame = if (actionBounce) 0 else tick.toInt() % 2
-  val spriteRes = PixelSpriteAtlas.spriteDrawableRes(snapshot.species, snapshot.stage)
-
-  if (spriteRes != null) {
-    val bitmap = ImageBitmap.imageResource(id = spriteRes)
-    Canvas(modifier = modifier) {
-      val bmpW = bitmap.width.toFloat().coerceAtLeast(1f)
-      val bmpH = bitmap.height.toFloat().coerceAtLeast(1f)
-      val fitScale = minOf(size.width / bmpW, size.height / bmpH)
-      val dstW = (bmpW * fitScale).roundToInt().coerceAtLeast(1)
-      val dstH = (bmpH * fitScale).roundToInt().coerceAtLeast(1)
-      val dstX = ((size.width - dstW) / 2f).roundToInt()
-      val hopPx = when {
-        snapshot.sleeping -> 0
-        actionBounce -> (size.height * 0.08f).roundToInt()
-        frame == 1 -> (size.height * 0.03f).roundToInt()
-        else -> 0
-      }
-      val dstY = (size.height - dstH).roundToInt() - hopPx
-      val tiltDeg = when {
-        snapshot.sleeping -> 0f
-        actionBounce -> -2.2f
-        frame == 1 -> 1.8f
-        else -> -0.8f
-      }
-      val sleepColorFilter = if (snapshot.sleeping) {
-        ColorFilter.tint(Color(0xFFA2B3D0), BlendMode.Modulate)
-      } else null
-
-      withTransform({
-        scale(
-          scaleX = if (flipHorizontal) -1f else 1f,
-          scaleY = if (snapshot.sleeping) 0.94f else 1f,
-          pivot = Offset(size.width / 2f, size.height),
-        )
-        if (tiltDeg != 0f) {
-          rotate(degrees = tiltDeg, pivot = Offset(size.width / 2f, size.height))
-        }
-      }) {
-        drawImage(
-          image = bitmap,
-          srcOffset = IntOffset.Zero,
-          srcSize = IntSize(bitmap.width, bitmap.height),
-          dstOffset = IntOffset(dstX, dstY),
-          dstSize = IntSize(dstW, dstH),
-          alpha = if (snapshot.sleeping) 0.88f else 1f,
-          colorFilter = sleepColorFilter,
-          filterQuality = FilterQuality.None,
-        )
-      }
-    }
-    return
-  }
-
   val grid = PixelSpriteAtlas.baseGrid(
     stage = snapshot.stage,
     frame = frame,

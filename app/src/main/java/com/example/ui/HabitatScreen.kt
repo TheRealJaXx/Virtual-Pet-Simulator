@@ -660,7 +660,7 @@ private fun HatchOnboardingContent(
                 stage = EvolutionStage.BABY,
               )
             }
-            val spriteSize = 114.dp
+            val spriteSize = 120.dp
             val spritePx = with(density) { spriteSize.toPx() }
             val usableWidthPx = with(density) { (maxWidth - 28.dp).toPx() }
             val travelPx = (usableWidthPx - spritePx).coerceAtLeast(0f)
@@ -1890,8 +1890,8 @@ private fun TamagotchiLcdViewport(
           }
         } else if (snapshot.sleeping) {
           val sleepSpriteSize = when (snapshot.stage) {
-            EvolutionStage.BABY -> 98.dp
-            EvolutionStage.TEEN -> 118.dp
+            EvolutionStage.BABY -> 114.dp
+            EvolutionStage.TEEN -> 126.dp
             EvolutionStage.ADULT -> 136.dp
             EvolutionStage.EGG -> 124.dp
           }
@@ -1923,9 +1923,9 @@ private fun TamagotchiLcdViewport(
           ) {
             val density = LocalDensity.current
             val spriteSize = when (snapshot.stage) {
-              EvolutionStage.BABY -> 96.dp
-              EvolutionStage.TEEN -> 116.dp
-              EvolutionStage.ADULT -> 134.dp
+              EvolutionStage.BABY -> 114.dp
+              EvolutionStage.TEEN -> 126.dp
+              EvolutionStage.ADULT -> 136.dp
               EvolutionStage.EGG -> 124.dp
             }
             val spritePx = with(density) { spriteSize.toPx() }

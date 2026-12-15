@@ -1,4 +1,4 @@
-package com.example.auth
+ohpackage com.example.auth
 
 import android.app.Activity
 import android.content.Context
@@ -83,7 +83,7 @@ fun attemptAutoSignIn(
     return
   }
   val clientId = try {
-    context.getString(R.string.default_web_client_id)
+    context.getString(context.resources.getIdentifier("default_web_client_id", "string", context.packageName))
   } catch (_: Exception) {
     onUnauthenticated()
     return

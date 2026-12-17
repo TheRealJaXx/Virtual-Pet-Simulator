@@ -1,18 +1,17 @@
 package com.aistudio.pocketpal.shared
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 
 /**
  * Pixel grid legend (16x16 for Egg/Activity circles, 24x24 for Baby/Teen/Adult species):
@@ -763,18 +762,20 @@ fun PixelPetSprite(
   eggCrackLevel: Int = 0,
   frameDurationMillis: Int = 700,
 ) {
-  val transition = rememberInfiniteTransition(label = "pet_idle")
-  val tick by transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 2f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = frameDurationMillis, easing = LinearEasing),
-      repeatMode = RepeatMode.Restart,
-    ),
-    label = "pet_frame",
-  )
+  var animatedFrame by remember { mutableIntStateOf(0) }
+  LaunchedEffect(frameDurationMillis, actionBounce) {
+    if (actionBounce) {
+      animatedFrame = 0
+    } else {
+      val halfPeriodMs = (frameDurationMillis / 2L).coerceAtLeast(120L)
+      while (true) {
+        delay(halfPeriodMs)
+        animatedFrame = 1 - animatedFrame
+      }
+    }
+  }
 
-  val frame = if (actionBounce) 0 else tick.toInt() % 2
+  val frame = if (actionBounce) 0 else animatedFrame
   val grid = PixelSpriteAtlas.baseGrid(
     stage = snapshot.stage,
     frame = frame,

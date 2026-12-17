@@ -2,9 +2,6 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -82,6 +79,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -406,6 +404,33 @@ private fun speciesYOffsetPx(
   return dpOffset * densityScale
 }
 
+private suspend fun animateLinearValue(
+  from: Float,
+  to: Float,
+  durationMillis: Int,
+  onUpdate: (Float) -> Unit,
+) {
+  val clampedDurationMs = durationMillis.coerceAtLeast(1).toFloat()
+  val span = to - from
+  var elapsedMs = 0f
+  var lastNanos = 0L
+  onUpdate(from)
+  while (elapsedMs < clampedDurationMs) {
+    withFrameNanos { nowNanos ->
+      if (lastNanos == 0L) {
+        lastNanos = nowNanos
+      } else {
+        val dtMs = ((nowNanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+        lastNanos = nowNanos
+        elapsedMs = (elapsedMs + dtMs).coerceAtMost(clampedDurationMs)
+        val t = (elapsedMs / clampedDurationMs).coerceIn(0f, 1f)
+        onUpdate(from + span * t)
+      }
+    }
+  }
+  onUpdate(to)
+}
+
 @Composable
 private fun SecretPinSetupContent(
   isBusy: Boolean,
@@ -590,18 +615,26 @@ private fun HatchOnboardingContent(
   val isRandom = currentSpecies == null
   val isAlreadyOwned = currentSpecies != null && currentSpecies in ownedSpecies
 
-  val previewWalk = remember { Animatable(0.5f) }
-  var previewWalkingRight by remember { mutableStateOf(true) }
+  var previewWalk by remember(currentSpecies) { mutableFloatStateOf(0.5f) }
+  var previewWalkingRight by remember(currentSpecies) { mutableStateOf(true) }
 
   LaunchedEffect(currentSpecies) {
     if (currentSpecies != null) {
       val dur = speciesWalkDurationMillis(currentSpecies)
+      var current = previewWalk.coerceIn(0f, 1f)
       while (true) {
         previewWalkingRight = true
-        previewWalk.animateTo(1f, animationSpec = tween(durationMillis = dur, easing = LinearEasing))
+        val firstDur = ((1f - current).coerceIn(0f, 1f) * dur).roundToInt()
+        if (firstDur > 0) {
+          animateLinearValue(from = current, to = 1f, durationMillis = firstDur) { previewWalk = it }
+        } else {
+          previewWalk = 1f
+        }
+        current = 1f
         delay(280L)
         previewWalkingRight = false
-        previewWalk.animateTo(0f, animationSpec = tween(durationMillis = dur, easing = LinearEasing))
+        animateLinearValue(from = 1f, to = 0f, durationMillis = dur) { previewWalk = it }
+        current = 0f
         delay(280L)
       }
     }
@@ -784,8 +817,6 @@ private fun HatchOnboardingContent(
             val spritePx = with(density) { spriteSize.toPx() }
             val usableWidthPx = with(density) { (maxWidth - 28.dp).toPx() }
             val travelPx = (usableWidthPx - spritePx).coerceAtLeast(0f)
-            val xPx = (travelPx * previewWalk.value).roundToInt()
-            val yPx = speciesYOffsetPx(currentSpecies, previewWalk.value, density.density).roundToInt()
 
             PixelPetSprite(
               snapshot = previewSnapshot,
@@ -794,7 +825,13 @@ private fun HatchOnboardingContent(
               modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 14.dp, bottom = 18.dp)
-                .offset { IntOffset(xPx, yPx) }
+                .offset {
+                  val wf = previewWalk
+                  IntOffset(
+                    x = (travelPx * wf).roundToInt(),
+                    y = speciesYOffsetPx(currentSpecies, wf, density.density).roundToInt(),
+                  )
+                }
                 .size(spriteSize)
                 .alpha(if (isAlreadyOwned) 0.55f else 1f)
                 .testTag("species_preview_${currentSpecies.name}"),
@@ -982,8 +1019,8 @@ private fun ActiveTamagotchiHabitat(
   }
 
   // Idle walking animation across the LCD floor
-  val walkFraction = remember { Animatable(0.5f) }
-  var walkingRight by remember { mutableStateOf(true) }
+  var walkFraction by remember(activeSlotId, snapshot.species) { mutableFloatStateOf(0.5f) }
+  var walkingRight by remember(activeSlotId, snapshot.species) { mutableStateOf(true) }
 
   // In-LCD mini-game hardware controls
   var snackBasketX by remember { mutableFloatStateOf(0.5f) }
@@ -996,7 +1033,7 @@ private fun ActiveTamagotchiHabitat(
   var animBitesTaken by remember { mutableIntStateOf(0) }
   var animLookRight by remember { mutableStateOf(false) }
   var animSyringeStep by remember { mutableIntStateOf(0) }
-  val mopProgress = remember { Animatable(0f) }
+  var mopProgress by remember { mutableFloatStateOf(0f) }
   var mopWiped by remember { mutableStateOf(false) }
 
   val isAnimating = lcdMode is LcdMode.ActivityAnimation ||
@@ -1011,19 +1048,29 @@ private fun ActiveTamagotchiHabitat(
   LaunchedEffect(shouldWalkIdle, snapshot.species, activeSlotId) {
     if (shouldWalkIdle) {
       val duration = speciesWalkDurationMillis(snapshot.species)
+      var current = walkFraction.coerceIn(0f, 1f)
       while (true) {
-        walkingRight = true
-        walkFraction.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = duration, easing = LinearEasing),
-        )
-        delay(320L)
-        walkingRight = false
-        walkFraction.animateTo(
-          targetValue = 0f,
-          animationSpec = tween(durationMillis = duration, easing = LinearEasing),
-        )
-        delay(320L)
+        if (walkingRight) {
+          val rightDur = ((1f - current).coerceIn(0f, 1f) * duration).roundToInt()
+          if (rightDur > 0) {
+            animateLinearValue(from = current, to = 1f, durationMillis = rightDur) { walkFraction = it }
+          } else {
+            walkFraction = 1f
+          }
+          current = 1f
+          delay(320L)
+          walkingRight = false
+        } else {
+          val leftDur = (current.coerceIn(0f, 1f) * duration).roundToInt()
+          if (leftDur > 0) {
+            animateLinearValue(from = current, to = 0f, durationMillis = leftDur) { walkFraction = it }
+          } else {
+            walkFraction = 0f
+          }
+          current = 0f
+          delay(320L)
+          walkingRight = true
+        }
       }
     }
   }
@@ -1064,16 +1111,10 @@ private fun ActiveTamagotchiHabitat(
 
       LcdMode.CleanPoopAnimation -> {
         mopWiped = false
-        mopProgress.snapTo(0f)
-        mopProgress.animateTo(
-          targetValue = 0.55f,
-          animationSpec = tween(durationMillis = 850, easing = LinearEasing),
-        )
+        mopProgress = 0f
+        animateLinearValue(from = 0f, to = 0.55f, durationMillis = 850) { mopProgress = it }
         mopWiped = true
-        mopProgress.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = 750, easing = LinearEasing),
-        )
+        animateLinearValue(from = 0.55f, to = 1f, durationMillis = 750) { mopProgress = it }
         delay(220L)
         onCareAction(PetCareAction.CLEAN)
         lcdMode = LcdMode.Idle
@@ -1388,7 +1429,7 @@ private fun ActiveTamagotchiHabitat(
           lcdMode = lcdMode,
           actionBounce = actionBounce,
           floatingPopup = floatingPopup,
-          walkFraction = walkFraction.value,
+          walkFractionProvider = { walkFraction },
           walkingRight = walkingRight,
           isEggHatchingAnim = isEggHatchingAnim,
           isEggExplosion = isEggExplosion,
@@ -1403,7 +1444,7 @@ private fun ActiveTamagotchiHabitat(
           animBitesTaken = animBitesTaken,
           animLookRight = animLookRight,
           animSyringeStep = animSyringeStep,
-          mopProgress = mopProgress.value,
+          mopProgressProvider = { mopProgress },
           mopWiped = mopWiped,
           onSelectCategory = { cat ->
             lcdMode = LcdMode.FoodItemMenu(category = cat, focusedIndex = 0)
@@ -1943,7 +1984,7 @@ private fun TamagotchiLcdViewport(
   lcdMode: LcdMode,
   actionBounce: Boolean,
   floatingPopup: String?,
-  walkFraction: Float,
+  walkFractionProvider: () -> Float,
   walkingRight: Boolean,
   isEggHatchingAnim: Boolean,
   isEggExplosion: Boolean,
@@ -1958,7 +1999,7 @@ private fun TamagotchiLcdViewport(
   animBitesTaken: Int,
   animLookRight: Boolean,
   animSyringeStep: Int,
-  mopProgress: Float,
+  mopProgressProvider: () -> Float,
   mopWiped: Boolean,
   onSelectCategory: (FoodCategory) -> Unit,
   onSelectFood: (FoodItem) -> Unit,
@@ -2191,12 +2232,6 @@ private fun TamagotchiLcdViewport(
             val maxXPx = with(density) { maxWidth.toPx() }
             val maxTravelPx = (maxXPx - spritePx - if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f)
               .coerceAtLeast(0f)
-            val petOffsetPx = (maxTravelPx * walkFraction).roundToInt()
-            val petYOffsetPx = speciesYOffsetPx(
-              species = snapshot.species,
-              walkFraction = walkFraction,
-              densityScale = density.density,
-            ).roundToInt()
 
             PixelPetSprite(
               snapshot = snapshot,
@@ -2205,7 +2240,17 @@ private fun TamagotchiLcdViewport(
               frameDurationMillis = speciesFrameDurationMillis(snapshot.species),
               modifier = Modifier
                 .align(Alignment.BottomStart)
-                .offset { IntOffset(petOffsetPx, petYOffsetPx) }
+                .offset {
+                  val wf = walkFractionProvider()
+                  IntOffset(
+                    x = (maxTravelPx * wf).roundToInt(),
+                    y = speciesYOffsetPx(
+                      species = snapshot.species,
+                      walkFraction = wf,
+                      densityScale = density.density,
+                    ).roundToInt(),
+                  )
+                }
                 .size(spriteSize),
             )
 
@@ -2447,7 +2492,6 @@ private fun TamagotchiLcdViewport(
           val maxXPx = with(density) { maxWidth.toPx() }
           val startX = maxXPx
           val endX = -mopSizePx
-          val currentX = startX + (endX - startX) * mopProgress
 
           if (!mopWiped) {
             PixelFoodOrPropSprite(
@@ -2464,7 +2508,10 @@ private fun TamagotchiLcdViewport(
             modifier = Modifier
               .align(Alignment.BottomStart)
               .padding(bottom = 10.dp)
-              .offset { IntOffset(currentX.roundToInt(), 0) }
+              .offset {
+                val currentX = startX + (endX - startX) * mopProgressProvider()
+                IntOffset(currentX.roundToInt(), 0)
+              }
               .size(86.dp)
               .testTag("lcd_mop_sprite"),
           )

@@ -6,6 +6,7 @@ import com.aistudio.pocketpal.shared.CareActionOutcome
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
@@ -13,7 +14,7 @@ import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.util.Date
 
 /**
@@ -25,22 +26,38 @@ class LocalPetGateway(
   private val appContext: Context,
 ) : PetGateway {
 
-  override fun observePet(userId: String): Flow<PetProfile?> = localCache.observeLocalProfile()
+  override fun observePets(userId: String): Flow<List<PetProfile>> = localCache.observeLocalPets()
+
+  override fun observePet(userId: String): Flow<PetProfile?> =
+    localCache.observeLocalPets().map { it.firstOrNull() }
 
   override fun observeActivityLogs(userId: String): Flow<List<ActivityLogEntry>> =
     localCache.observeLocalLogs()
 
   override suspend fun createInitialPet(
     userId: String,
+    slotId: String,
     petName: String,
     species: PetSpecies,
-  ): Result<Unit> = try {
+  ): Result<String> = try {
     val cleanName = petName.trim().take(20)
     require(cleanName.isNotEmpty()) { "Please enter a name for your pet." }
+
+    val existingPets = localCache.readLocalPets()
+    val targetSlot = resolveTargetSlot(slotId, existingPets)
+    val otherPets = existingPets.filter { PetLocalCache.normalizeSlotId(it.docId) != targetSlot }
+    require(otherPets.none { it.species == species.name }) {
+      "You already have a ${species.displayName}! Pick a different pet."
+    }
+
+    if (existingPets.isEmpty()) {
+      localCache.resetTimeOffset()
+    }
+    val virtualNow = localCache.currentVirtualTimeMillis()
     val nowMillis = System.currentTimeMillis()
     val now = Timestamp(Date(nowMillis))
     val profile = PetProfile(
-      docId = "local_primary",
+      docId = targetSlot,
       userId = "local_guest",
       name = cleanName,
       species = species.name,
@@ -70,16 +87,16 @@ class LocalPetGateway(
       createdAt = now,
       updatedAt = now,
     )
-    localCache.resetTimeOffset()
-    localCache.setEggStartMillis(nowMillis)
+    localCache.setEggStartMillis(targetSlot, virtualNow)
     saveAndSync(profile)
+    localCache.setActiveSlotId(targetSlot)
     localCache.appendLocalLog(
       actionType = "HATCH",
       title = "Adopted a ${species.displayName} egg named $cleanName!",
       coinsDelta = 60,
       xpDelta = 0,
     )
-    Result.success(Unit)
+    Result.success(targetSlot)
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
@@ -90,6 +107,7 @@ class LocalPetGateway(
     userId: String,
     currentPet: PetProfile,
   ): Result<Unit> = try {
+    val slotId = PetLocalCache.normalizeSlotId(currentPet.docId)
     val virtualNow = localCache.currentVirtualTimeMillis()
     val bakedOffset = localCache.readBakedOffsetMillis()
     val outcome = StatDecayEngine.completeEggHatch(
@@ -98,6 +116,7 @@ class LocalPetGateway(
     )
     val s = outcome.updated
     val updated = currentPet.copy(
+      docId = slotId,
       stage = s.stage.name,
       hunger = s.hunger.toLong(),
       hygiene = s.hygiene.toLong(),
@@ -116,7 +135,7 @@ class LocalPetGateway(
     )
     localCache.markBakedOffsetMatchesCurrentTimeOffset()
     saveAndSync(updated)
-    localCache.setEggStartMillis(0L)
+    localCache.setEggStartMillis(slotId, 0L)
     localCache.appendLocalLog(
       actionType = "HATCH",
       title = outcome.logTitle.take(80),
@@ -395,10 +414,17 @@ class LocalPetGateway(
     Result.failure(e)
   }
 
-  override suspend fun renamePet(userId: String, newName: String): Result<Unit> = try {
+  override suspend fun renamePet(
+    userId: String,
+    slotId: String,
+    newName: String,
+  ): Result<Unit> = try {
     val clean = newName.trim().take(20)
     require(clean.isNotEmpty()) { "Name cannot be empty." }
-    val current = localCache.observeLocalProfile().first()
+    val normalizedSlot = PetLocalCache.normalizeSlotId(slotId)
+    val current = localCache.readLocalPets().firstOrNull {
+      PetLocalCache.normalizeSlotId(it.docId) == normalizedSlot
+    }
     if (current != null) {
       saveAndSync(current.copy(name = clean, updatedAt = Timestamp(Date())))
     }
@@ -423,19 +449,32 @@ class LocalPetGateway(
     Result.failure(e)
   }
 
-  override suspend fun resetPetWithPin(userId: String, pin: String): Result<Unit> = try {
+  override suspend fun resetPetWithPin(
+    userId: String,
+    slotId: String,
+    pin: String,
+  ): Result<Unit> = try {
     val stored = localCache.readLocalResetPinOrNull()
       ?: return Result.failure(IllegalStateException("Set your secret PIN first before resetting."))
     if (!ResetPinCrypto.verifyPin(pin, stored.saltHex, stored.hashHex)) {
       return Result.failure(IllegalArgumentException("Incorrect PIN. Your pet was not reset."))
     }
-    localCache.clearSnapshot()
-    localCache.setEggStartMillis(0L)
+    localCache.deleteLocalSlot(slotId)
     Result.success(Unit)
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
     Result.failure(e)
+  }
+
+  private fun resolveTargetSlot(requestedSlotId: String, existingPets: List<PetProfile>): String {
+    val occupied = existingPets.map { PetLocalCache.normalizeSlotId(it.docId) }.toSet()
+    val cleanRequested = PetLocalCache.normalizeSlotId(requestedSlotId)
+    if (cleanRequested in PetSnapshot.PET_SLOT_IDS && cleanRequested !in occupied) {
+      return cleanRequested
+    }
+    return PetSnapshot.PET_SLOT_IDS.firstOrNull { it !in occupied }
+      ?: throw IllegalStateException("All ${PetSnapshot.MAX_PET_SLOTS} pet slots are full. Reset a slot first!")
   }
 
   private suspend fun saveAndSync(profile: PetProfile) {

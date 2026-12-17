@@ -10,14 +10,16 @@ import com.aistudio.pocketpal.shared.RoomTheme
 import kotlinx.coroutines.flow.Flow
 
 interface PetGateway {
+  fun observePets(userId: String): Flow<List<PetProfile>>
   fun observePet(userId: String): Flow<PetProfile?>
   fun observeActivityLogs(userId: String): Flow<List<ActivityLogEntry>>
 
   suspend fun createInitialPet(
     userId: String,
+    slotId: String,
     petName: String,
     species: PetSpecies,
-  ): Result<Unit>
+  ): Result<String>
 
   suspend fun completeEggHatch(
     userId: String,
@@ -62,6 +64,7 @@ interface PetGateway {
 
   suspend fun renamePet(
     userId: String,
+    slotId: String,
     newName: String,
   ): Result<Unit>
 
@@ -74,6 +77,7 @@ interface PetGateway {
 
   suspend fun resetPetWithPin(
     userId: String,
+    slotId: String,
     pin: String,
   ): Result<Unit>
 }

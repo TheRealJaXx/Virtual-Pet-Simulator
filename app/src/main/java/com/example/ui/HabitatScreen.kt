@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -100,6 +101,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.ActivityCircleNoSprite
@@ -110,7 +112,11 @@ import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodCatalog
 import com.aistudio.pocketpal.shared.FoodCategory
 import com.aistudio.pocketpal.shared.FoodItem
+import com.aistudio.pocketpal.shared.MiniGameEngine
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetMiniGameCatalog
+import com.aistudio.pocketpal.shared.PetMiniGameSpec
+import com.aistudio.pocketpal.shared.PetMood
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.PixelEggExplosionSprite
@@ -124,6 +130,7 @@ import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.TamagotchiSelection
 import com.example.R
+import com.example.data.PetLocalCache
 import com.example.data.PetProfile
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -137,8 +144,7 @@ private sealed interface LcdMode {
   data class FoodCategoryMenu(val focusedIndex: Int = 0) : LcdMode
   data class FoodItemMenu(val category: FoodCategory, val focusedIndex: Int = 0) : LcdMode
   data class GameMenu(val focusedIndex: Int = 0) : LcdMode
-  data object SnackCatchGame : LcdMode
-  data object PixelMemoryGame : LcdMode
+  data class ActiveMiniGame(val gameIndex: Int, val spec: PetMiniGameSpec) : LcdMode
   data class StatsViewer(val page: Int = 0) : LcdMode
   data class ActivityAnimation(
     val propId: String,
@@ -153,7 +159,9 @@ private sealed interface LcdMode {
 
 @Composable
 fun HabitatScreen(
-  petState: UiState<PetProfile?>,
+  petsState: UiState<List<PetProfile>>,
+  selectedSlotId: String,
+  adoptingSlotId: String?,
   hasResetPin: Boolean?,
   actionBounce: Boolean,
   floatingPopup: String?,
@@ -163,6 +171,9 @@ fun HabitatScreen(
   bakedOffsetMillis: Long = 0L,
   isBusy: Boolean,
   isGuestMode: Boolean = false,
+  onSelectPetSlot: (String) -> Unit = {},
+  onStartAdoptSlot: (String?) -> Unit = {},
+  onCancelAdopt: () -> Unit = {},
   onAdvanceTime: (Long) -> Unit = {},
   onResetTimeOffset: () -> Unit = {},
   onSaveResetPin: (String, () -> Unit) -> Unit,
@@ -181,12 +192,12 @@ fun HabitatScreen(
     modifier = Modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
-    when (petState) {
+    when (petsState) {
       UiState.Loading -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            Text("Waking up your PocketPal...", style = MaterialTheme.typography.titleSmall)
+            Text("Waking up your PocketPals...", style = MaterialTheme.typography.titleSmall)
           }
         }
       }
@@ -196,7 +207,7 @@ fun HabitatScreen(
           Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text("Cloud Sync Issue", style = MaterialTheme.typography.titleLarge)
-              Text(petState.message, style = MaterialTheme.typography.bodyMedium)
+              Text(petsState.message, style = MaterialTheme.typography.bodyMedium)
               OutlinedButton(onClick = onSignOut) { Text("Switch Account") }
             }
           }
@@ -204,8 +215,9 @@ fun HabitatScreen(
       }
 
       is UiState.Success -> {
-        val pet = petState.data
-        if (pet == null) {
+        val pets = petsState.data
+        val isAdopting = pets.isEmpty() || adoptingSlotId != null
+        if (isAdopting) {
           when (hasResetPin) {
             null -> {
               Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -227,17 +239,33 @@ fun HabitatScreen(
               )
             }
             true -> {
+              val ownedSpecies = remember(pets) {
+                pets.map { PetSpecies.fromNameOrDefault(it.species) }.toSet()
+              }
+              val targetSlotIndex = PetSnapshot.PET_SLOT_IDS
+                .indexOf(adoptingSlotId ?: PetSnapshot.PET_SLOT_IDS.first())
+                .coerceAtLeast(0)
               HatchOnboardingContent(
+                ownedSpecies = ownedSpecies,
+                slotNumber = targetSlotIndex + 1,
+                canCancel = pets.isNotEmpty(),
                 isBusy = isBusy,
                 isGuestMode = isGuestMode,
                 onHatch = onHatchPet,
+                onCancel = onCancelAdopt,
                 onSignOut = onSignOut,
               )
             }
           }
         } else {
+          val normalizedSelected = PetLocalCache.normalizeSlotId(selectedSlotId)
+          val activePet = pets.firstOrNull {
+            PetLocalCache.normalizeSlotId(it.docId) == normalizedSelected
+          } ?: pets.first()
+          val activeSlotId = PetLocalCache.normalizeSlotId(activePet.docId)
+
           var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-          LaunchedEffect(pet.stage, pet.updatedAt, timeOffsetMillis) {
+          LaunchedEffect(activePet.docId, activePet.stage, activePet.updatedAt, timeOffsetMillis) {
             nowMillis = System.currentTimeMillis()
             while (true) {
               delay(30_000L)
@@ -245,19 +273,24 @@ fun HabitatScreen(
             }
           }
           val effectiveNowMillis = nowMillis + timeOffsetMillis
-          val liveSnapshot = remember(pet, effectiveNowMillis, bakedOffsetMillis) {
-            StatDecayEngine.applyElapsedDecay(pet.toSnapshot(bakedOffsetMillis), effectiveNowMillis)
+          val liveSnapshot = remember(activePet, effectiveNowMillis, bakedOffsetMillis) {
+            StatDecayEngine.applyElapsedDecay(activePet.toSnapshot(bakedOffsetMillis), effectiveNowMillis)
           }
           ActiveTamagotchiHabitat(
             snapshot = liveSnapshot,
+            pets = pets,
+            activeSlotId = activeSlotId,
             hasResetPin = hasResetPin,
             eggStartMillis = eggStartMillis,
             timeOffsetMillis = timeOffsetMillis,
             effectiveNowMillis = effectiveNowMillis,
+            bakedOffsetMillis = bakedOffsetMillis,
             actionBounce = actionBounce,
             floatingPopup = floatingPopup,
             isBusy = isBusy,
             isGuestMode = isGuestMode,
+            onSelectPetSlot = onSelectPetSlot,
+            onStartAdoptSlot = onStartAdoptSlot,
             onAdvanceTime = onAdvanceTime,
             onResetTimeOffset = onResetTimeOffset,
             onSaveResetPin = onSaveResetPin,
@@ -317,6 +350,14 @@ private fun speciesWalkDurationMillis(species: PetSpecies): Int = when (species)
   PetSpecies.BIRD -> 4000
   PetSpecies.RABBIT -> 4600
   PetSpecies.ALIEN -> 4400
+  PetSpecies.HAMSTER -> 3400
+  PetSpecies.FERRET -> 3600
+  PetSpecies.HEDGEHOG -> 5800
+  PetSpecies.DINOSAUR -> 5000
+  PetSpecies.UNICORN -> 4200
+  PetSpecies.PENGUIN -> 5400
+  PetSpecies.FOX -> 3900
+  PetSpecies.FROG -> 4600
 }
 
 private fun speciesFrameDurationMillis(species: PetSpecies): Int = when (species) {
@@ -328,6 +369,14 @@ private fun speciesFrameDurationMillis(species: PetSpecies): Int = when (species
   PetSpecies.BIRD -> 340
   PetSpecies.RABBIT -> 480
   PetSpecies.ALIEN -> 380
+  PetSpecies.HAMSTER -> 290
+  PetSpecies.FERRET -> 320
+  PetSpecies.HEDGEHOG -> 520
+  PetSpecies.DINOSAUR -> 480
+  PetSpecies.UNICORN -> 390
+  PetSpecies.PENGUIN -> 460
+  PetSpecies.FOX -> 350
+  PetSpecies.FROG -> 430
 }
 
 private fun speciesYOffsetPx(
@@ -345,6 +394,14 @@ private fun speciesYOffsetPx(
     PetSpecies.BIRD -> -24f - abs(sin(phase * 3.5f)) * 9.0f
     PetSpecies.RABBIT -> -abs(sin(phase * 2.5f)).pow(0.75f) * 16.0f
     PetSpecies.ALIEN -> -10f + sin(phase * 3.0f) * 6.5f
+    PetSpecies.HAMSTER -> -abs(sin(phase * 4.5f)) * 2.5f
+    PetSpecies.FERRET -> -abs(sin(phase * 3.5f)) * 6.0f
+    PetSpecies.HEDGEHOG -> -abs(sin(phase * 2.5f)) * 1.8f
+    PetSpecies.DINOSAUR -> -abs(sin(phase * 2.0f)) * 4.0f
+    PetSpecies.UNICORN -> -abs(sin(phase * 3.0f)).pow(0.85f) * 8.5f
+    PetSpecies.PENGUIN -> -abs(sin(phase * 2.5f)) * 3.0f
+    PetSpecies.FOX -> -abs(sin(phase * 3.5f)) * 5.0f
+    PetSpecies.FROG -> -abs(sin(phase * 2.0f)).pow(0.70f) * 18.0f
   }
   return dpOffset * densityScale
 }
@@ -500,19 +557,38 @@ private fun SecretPinSetupContent(
 
 @Composable
 private fun HatchOnboardingContent(
+  ownedSpecies: Set<PetSpecies>,
+  slotNumber: Int,
+  canCancel: Boolean,
   isBusy: Boolean,
   isGuestMode: Boolean,
   onHatch: (String, PetSpecies) -> Unit,
+  onCancel: () -> Unit,
   onSignOut: () -> Unit,
 ) {
+  BackHandler(enabled = canCancel) { onCancel() }
+
   val haptic = LocalHapticFeedback.current
   val speciesList = remember { PetSpecies.entries }
-  val totalOptions = speciesList.size + 1 // 8 species + Random
-  var selectedOptionIndex by remember { mutableIntStateOf(0) }
-  var petName by remember { mutableStateOf("Mochi") }
+  val availableSpecies = remember(ownedSpecies) { speciesList.filter { it !in ownedSpecies } }
+  val totalOptions = speciesList.size + 1 // 16 species + Random
+  val defaultIndex = remember(ownedSpecies) {
+    speciesList.indexOfFirst { it !in ownedSpecies }.coerceAtLeast(0)
+  }
+  var selectedOptionIndex by remember(ownedSpecies) { mutableIntStateOf(defaultIndex) }
+  var petName by remember(slotNumber) {
+    mutableStateOf(
+      when (slotNumber) {
+        2 -> "Pip"
+        3 -> "Pebble"
+        else -> "Mochi"
+      }
+    )
+  }
 
   val currentSpecies = speciesList.getOrNull(selectedOptionIndex)
   val isRandom = currentSpecies == null
+  val isAlreadyOwned = currentSpecies != null && currentSpecies in ownedSpecies
 
   val previewWalk = remember { Animatable(0.5f) }
   var previewWalkingRight by remember { mutableStateOf(true) }
@@ -540,9 +616,9 @@ private fun HatchOnboardingContent(
     selectedOptionIndex = (selectedOptionIndex + 1) % totalOptions
   }
   val confirmAdopt: () -> Unit = {
-    if (!isBusy && petName.trim().isNotEmpty()) {
+    if (!isBusy && petName.trim().isNotEmpty() && !isAlreadyOwned && availableSpecies.isNotEmpty()) {
       haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-      val resolvedSpecies = currentSpecies ?: speciesList.random()
+      val resolvedSpecies = currentSpecies ?: availableSpecies.random()
       onHatch(petName, resolvedSpecies)
     }
   }
@@ -561,7 +637,32 @@ private fun HatchOnboardingContent(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text("Choose Your PocketPal", style = MaterialTheme.typography.headlineSmall)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (canCancel) {
+          IconButton(
+            onClick = onCancel,
+            modifier = Modifier.testTag("cancel_adopt_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to pets")
+          }
+        }
+        Column {
+          Text(
+            text = if (canCancel) "Adopt Pet (Slot $slotNumber/${PetSnapshot.MAX_PET_SLOTS})" else "Choose Your PocketPal",
+            style = MaterialTheme.typography.headlineSmall,
+          )
+          if (ownedSpecies.isNotEmpty()) {
+            Text(
+              text = "Pick a different species than your current pets",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
       IconButton(onClick = onSignOut) {
         Icon(
           Icons.AutoMirrored.Filled.Logout,
@@ -613,25 +714,44 @@ private fun HatchOnboardingContent(
               .background(Color(defaultTheme.lcdFloorHex).copy(alpha = 0.85f)),
           )
 
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+          Row(
             modifier = Modifier
               .align(Alignment.TopCenter)
               .padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            val label = if (currentSpecies == null) {
-              "$totalOptions/$totalOptions • Random Surprise"
-            } else {
-              "${selectedOptionIndex + 1}/$totalOptions • ${currentSpecies.displayName}"
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            ) {
+              val label = if (currentSpecies == null) {
+                "$totalOptions/$totalOptions • Random Surprise"
+              } else {
+                "${selectedOptionIndex + 1}/$totalOptions • ${currentSpecies.displayName}"
+              }
+              Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+              )
             }
-            Text(
-              text = label,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            if (isAlreadyOwned) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+              ) {
+                Text(
+                  text = "Owned",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
           }
 
           if (isRandom) {
@@ -646,7 +766,7 @@ private fun HatchOnboardingContent(
                   .testTag("species_preview_random"),
               )
               Text(
-                text = "Picks one of the ${speciesList.size} pets for you",
+                text = "Picks one of the ${availableSpecies.size} unowned pets",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
               )
@@ -676,6 +796,7 @@ private fun HatchOnboardingContent(
                 .padding(start = 14.dp, bottom = 18.dp)
                 .offset { IntOffset(xPx, yPx) }
                 .size(spriteSize)
+                .alpha(if (isAlreadyOwned) 0.55f else 1f)
                 .testTag("species_preview_${currentSpecies.name}"),
             )
           }
@@ -727,9 +848,9 @@ private fun HatchOnboardingContent(
         ) {
           HandheldButton(
             icon = Icons.AutoMirrored.Filled.ArrowBack,
-            label = "Back",
+            label = if (canCancel) "Cancel" else "Back",
             isPrimary = false,
-            onClick = { selectedOptionIndex = 0 },
+            onClick = { if (canCancel) onCancel() else selectedOptionIndex = defaultIndex },
             modifier = Modifier.weight(1f).testTag("chooser_btn_back"),
           )
           HandheldButton(
@@ -748,7 +869,11 @@ private fun HatchOnboardingContent(
           )
           HandheldButton(
             icon = Icons.Filled.CheckCircle,
-            label = if (isBusy) "..." else "Enter",
+            label = when {
+              isBusy -> "..."
+              isAlreadyOwned -> "Owned"
+              else -> "Enter"
+            },
             isPrimary = true,
             onClick = confirmAdopt,
             modifier = Modifier.weight(1f).testTag("hatch_button"),
@@ -762,14 +887,19 @@ private fun HatchOnboardingContent(
 @Composable
 private fun ActiveTamagotchiHabitat(
   snapshot: PetSnapshot,
+  pets: List<PetProfile>,
+  activeSlotId: String,
   hasResetPin: Boolean?,
   eggStartMillis: Long,
   timeOffsetMillis: Long,
   effectiveNowMillis: Long,
+  bakedOffsetMillis: Long,
   actionBounce: Boolean,
   floatingPopup: String?,
   isBusy: Boolean,
   isGuestMode: Boolean,
+  onSelectPetSlot: (String) -> Unit,
+  onStartAdoptSlot: (String?) -> Unit,
   onAdvanceTime: (Long) -> Unit,
   onResetTimeOffset: () -> Unit,
   onSaveResetPin: (String, () -> Unit) -> Unit,
@@ -847,15 +977,19 @@ private fun ActiveTamagotchiHabitat(
   var selectedIconIndex by remember { mutableIntStateOf(0) }
   var lcdMode by remember { mutableStateOf<LcdMode>(LcdMode.Idle) }
 
+  LaunchedEffect(activeSlotId, snapshot.species) {
+    lcdMode = LcdMode.Idle
+  }
+
   // Idle walking animation across the LCD floor
   val walkFraction = remember { Animatable(0.5f) }
   var walkingRight by remember { mutableStateOf(true) }
 
   // In-LCD mini-game hardware controls
   var snackBasketX by remember { mutableFloatStateOf(0.5f) }
-  var snackCollectTrigger by remember { mutableIntStateOf(0) }
-  var memoryFocusedIndex by remember { mutableIntStateOf(0) }
-  var memoryFlipTrigger by remember { mutableIntStateOf(0) }
+  var hopTrigger by remember { mutableIntStateOf(0) }
+  var miniGameCellIndex by remember { mutableIntStateOf(0) }
+  var miniGameActionTrigger by remember { mutableIntStateOf(0) }
 
   // Universal circle sprite eating/activity/no/mop/syringe animation states
   var animMouthOpen by remember { mutableStateOf(false) }
@@ -874,7 +1008,7 @@ private fun ActiveTamagotchiHabitat(
     !snapshot.sleeping &&
     snapshot.stage != EvolutionStage.EGG
 
-  LaunchedEffect(shouldWalkIdle, snapshot.species) {
+  LaunchedEffect(shouldWalkIdle, snapshot.species, activeSlotId) {
     if (shouldWalkIdle) {
       val duration = speciesWalkDurationMillis(snapshot.species)
       while (true) {
@@ -900,8 +1034,7 @@ private fun ActiveTamagotchiHabitat(
       is LcdMode.FoodItemMenu -> LcdMode.FoodCategoryMenu(
         focusedIndex = if (m.category == FoodCategory.SNACKS) 0 else 1
       )
-      LcdMode.SnackCatchGame -> LcdMode.GameMenu(focusedIndex = 0)
-      LcdMode.PixelMemoryGame -> LcdMode.GameMenu(focusedIndex = 1)
+      is LcdMode.ActiveMiniGame -> LcdMode.GameMenu(focusedIndex = m.gameIndex)
       else -> LcdMode.Idle
     }
   }
@@ -1019,14 +1152,21 @@ private fun ActiveTamagotchiHabitat(
     }
   }
 
+  val startMiniGame: (Int, PetMiniGameSpec) -> Unit = { idx, spec ->
+    snackBasketX = 0.5f
+    hopTrigger = 0
+    miniGameCellIndex = 0
+    miniGameActionTrigger = 0
+    lcdMode = LcdMode.ActiveMiniGame(gameIndex = idx, spec = spec)
+  }
+
   val handleBackButton: () -> Unit = {
     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     lcdMode = when (val mode = lcdMode) {
       is LcdMode.FoodItemMenu -> LcdMode.FoodCategoryMenu(
         focusedIndex = if (mode.category == FoodCategory.SNACKS) 0 else 1
       )
-      LcdMode.SnackCatchGame -> LcdMode.GameMenu(focusedIndex = 0)
-      LcdMode.PixelMemoryGame -> LcdMode.GameMenu(focusedIndex = 1)
+      is LcdMode.ActiveMiniGame -> LcdMode.GameMenu(focusedIndex = mode.gameIndex)
       else -> LcdMode.Idle
     }
   }
@@ -1048,11 +1188,11 @@ private fun ActiveTamagotchiHabitat(
       is LcdMode.GameMenu -> {
         lcdMode = mode.copy(focusedIndex = (mode.focusedIndex - 1 + 2) % 2)
       }
-      LcdMode.SnackCatchGame -> {
-        snackBasketX = (snackBasketX - 0.14f).coerceIn(0.12f, 0.88f)
-      }
-      LcdMode.PixelMemoryGame -> {
-        memoryFocusedIndex = (memoryFocusedIndex - 1 + 12) % 12
+      is LcdMode.ActiveMiniGame -> when (mode.spec.engine) {
+        MiniGameEngine.CATCHER -> snackBasketX = (snackBasketX - 0.14f).coerceIn(0.12f, 0.88f)
+        MiniGameEngine.TIMING_HOP -> hopTrigger++
+        MiniGameEngine.SPOT_TAP -> miniGameCellIndex = (miniGameCellIndex - 1 + 9) % 9
+        MiniGameEngine.MEMORY_MATCH -> miniGameCellIndex = (miniGameCellIndex - 1 + 12) % 12
       }
       is LcdMode.StatsViewer -> {
         lcdMode = mode.copy(page = (mode.page - 1 + 4) % 4)
@@ -1078,11 +1218,11 @@ private fun ActiveTamagotchiHabitat(
       is LcdMode.GameMenu -> {
         lcdMode = mode.copy(focusedIndex = (mode.focusedIndex + 1) % 2)
       }
-      LcdMode.SnackCatchGame -> {
-        snackBasketX = (snackBasketX + 0.14f).coerceIn(0.12f, 0.88f)
-      }
-      LcdMode.PixelMemoryGame -> {
-        memoryFocusedIndex = (memoryFocusedIndex + 1) % 12
+      is LcdMode.ActiveMiniGame -> when (mode.spec.engine) {
+        MiniGameEngine.CATCHER -> snackBasketX = (snackBasketX + 0.14f).coerceIn(0.12f, 0.88f)
+        MiniGameEngine.TIMING_HOP -> hopTrigger++
+        MiniGameEngine.SPOT_TAP -> miniGameCellIndex = (miniGameCellIndex + 1) % 9
+        MiniGameEngine.MEMORY_MATCH -> miniGameCellIndex = (miniGameCellIndex + 1) % 12
       }
       is LcdMode.StatsViewer -> {
         lcdMode = mode.copy(page = (mode.page + 1) % 4)
@@ -1107,21 +1247,12 @@ private fun ActiveTamagotchiHabitat(
         if (food != null) startEatingFood(food)
       }
       is LcdMode.GameMenu -> {
-        if (mode.focusedIndex == 0) {
-          snackBasketX = 0.5f
-          snackCollectTrigger = 0
-          lcdMode = LcdMode.SnackCatchGame
-        } else {
-          memoryFocusedIndex = 0
-          memoryFlipTrigger = 0
-          lcdMode = LcdMode.PixelMemoryGame
-        }
+        val games = PetMiniGameCatalog.gamesFor(snapshot.species)
+        val idx = mode.focusedIndex.coerceIn(0, games.lastIndex)
+        startMiniGame(idx, games[idx])
       }
-      LcdMode.SnackCatchGame -> {
-        snackCollectTrigger++
-      }
-      LcdMode.PixelMemoryGame -> {
-        memoryFlipTrigger++
+      is LcdMode.ActiveMiniGame -> {
+        miniGameActionTrigger++
       }
       is LcdMode.StatsViewer -> {
         lcdMode = mode.copy(page = (mode.page + 1) % 4)
@@ -1219,6 +1350,16 @@ private fun ActiveTamagotchiHabitat(
       LocalTestModeBanner(onSignInClick = onSignOut)
     }
 
+    // 3-Pet Slot Roster Bar (Raise up to 3 different pets at once)
+    PetSlotsBar(
+      pets = pets,
+      activeSlotId = activeSlotId,
+      effectiveNowMillis = effectiveNowMillis,
+      bakedOffsetMillis = bakedOffsetMillis,
+      onSelectSlot = onSelectPetSlot,
+      onAdoptSlot = { slotId -> onStartAdoptSlot(slotId) },
+    )
+
     // Classic Handheld Tamagotchi Device Shell
     Card(
       shape = RoundedCornerShape(32.dp),
@@ -1255,9 +1396,9 @@ private fun ActiveTamagotchiHabitat(
           eggExplosionProgress = eggExplosionProgress,
           eggClockMillis = eggClockMillis,
           snackBasketX = snackBasketX,
-          snackCollectTrigger = snackCollectTrigger,
-          memoryFocusedIndex = memoryFocusedIndex,
-          memoryFlipTrigger = memoryFlipTrigger,
+          hopTrigger = hopTrigger,
+          miniGameCellIndex = miniGameCellIndex,
+          miniGameActionTrigger = miniGameActionTrigger,
           animMouthOpen = animMouthOpen,
           animBitesTaken = animBitesTaken,
           animLookRight = animLookRight,
@@ -1268,16 +1409,7 @@ private fun ActiveTamagotchiHabitat(
             lcdMode = LcdMode.FoodItemMenu(category = cat, focusedIndex = 0)
           },
           onSelectFood = startEatingFood,
-          onOpenSnackCatch = {
-            snackBasketX = 0.5f
-            snackCollectTrigger = 0
-            lcdMode = LcdMode.SnackCatchGame
-          },
-          onOpenMemory = {
-            memoryFocusedIndex = 0
-            memoryFlipTrigger = 0
-            lcdMode = LcdMode.PixelMemoryGame
-          },
+          onOpenMiniGame = startMiniGame,
           onDragSnackBasket = { snackBasketX = it },
           onFinishMiniGame = { gameName, coins ->
             onMiniGameReward(gameName, coins)
@@ -1676,6 +1808,134 @@ private fun selectionIcon(selection: TamagotchiSelection, sleeping: Boolean): Im
 }
 
 @Composable
+private fun PetSlotsBar(
+  pets: List<PetProfile>,
+  activeSlotId: String,
+  effectiveNowMillis: Long,
+  bakedOffsetMillis: Long,
+  onSelectSlot: (String) -> Unit,
+  onAdoptSlot: (String) -> Unit,
+) {
+  val petsBySlot = remember(pets) {
+    pets.associateBy { PetLocalCache.normalizeSlotId(it.docId) }
+  }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("pet_slots_bar"),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    PetSnapshot.PET_SLOT_IDS.forEachIndexed { idx, slotId ->
+      val profile = petsBySlot[slotId]
+      val isActive = profile != null && slotId == activeSlotId
+      val liveSnap = remember(profile, effectiveNowMillis, bakedOffsetMillis) {
+        profile?.let { StatDecayEngine.applyElapsedDecay(it.toSnapshot(bakedOffsetMillis), effectiveNowMillis) }
+      }
+      val containerColor = when {
+        isActive -> MaterialTheme.colorScheme.primaryContainer
+        profile != null -> MaterialTheme.colorScheme.surface
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+      }
+      val borderColor = when {
+        isActive -> MaterialTheme.colorScheme.primary
+        profile != null -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+      }
+
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        modifier = Modifier
+          .weight(1f)
+          .clip(RoundedCornerShape(16.dp))
+          .border(width = if (isActive) 2.5.dp else 1.dp, color = borderColor, shape = RoundedCornerShape(16.dp))
+          .clickable {
+            if (profile != null) {
+              onSelectSlot(slotId)
+            } else {
+              onAdoptSlot(slotId)
+            }
+          }
+          .minimumInteractiveComponentSize()
+          .testTag("pet_slot_$idx"),
+      ) {
+        if (profile != null && liveSnap != null) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            PixelPetSprite(
+              snapshot = liveSnap,
+              frameDurationMillis = speciesFrameDurationMillis(liveSnap.species),
+              modifier = Modifier.size(38.dp),
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+              Text(
+                text = liveSnap.name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              val subLabel = when {
+                liveSnap.stage == EvolutionStage.EGG -> "Egg"
+                liveSnap.sick -> "Sick!"
+                liveSnap.poopPresent -> "Mess!"
+                liveSnap.mood == PetMood.HUNGRY -> "Hungry"
+                else -> liveSnap.stage.displayName
+              }
+              val subColor = when {
+                liveSnap.sick || liveSnap.poopPresent || liveSnap.mood == PetMood.HUNGRY ->
+                  MaterialTheme.colorScheme.error
+                isActive -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              }
+              Text(
+                text = subLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = subColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        } else {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(50.dp)
+              .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Add,
+              contentDescription = "Adopt pet in slot ${idx + 1}",
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = " Adopt",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun TamagotchiLcdViewport(
   snapshot: PetSnapshot,
   roomTheme: RoomTheme,
@@ -1691,9 +1951,9 @@ private fun TamagotchiLcdViewport(
   eggExplosionProgress: Float,
   eggClockMillis: Long,
   snackBasketX: Float,
-  snackCollectTrigger: Int,
-  memoryFocusedIndex: Int,
-  memoryFlipTrigger: Int,
+  hopTrigger: Int,
+  miniGameCellIndex: Int,
+  miniGameActionTrigger: Int,
   animMouthOpen: Boolean,
   animBitesTaken: Int,
   animLookRight: Boolean,
@@ -1702,8 +1962,7 @@ private fun TamagotchiLcdViewport(
   mopWiped: Boolean,
   onSelectCategory: (FoodCategory) -> Unit,
   onSelectFood: (FoodItem) -> Unit,
-  onOpenSnackCatch: () -> Unit,
-  onOpenMemory: () -> Unit,
+  onOpenMiniGame: (Int, PetMiniGameSpec) -> Unit,
   onDragSnackBasket: (Float) -> Unit,
   onFinishMiniGame: (String, Int) -> Unit,
   onPrevStatsPage: () -> Unit,
@@ -1715,7 +1974,7 @@ private fun TamagotchiLcdViewport(
   val effectiveLcdFloor = if (isLightsOffScreen) Color(0xFF151B2B) else Color(roomTheme.lcdFloorHex).copy(alpha = 0.85f)
   val density = LocalDensity.current
   val swipeMinPx = with(density) { 24.dp.toPx() }
-  val cheatSwipeModifier = if (lcdMode !is LcdMode.SnackCatchGame) {
+  val cheatSwipeModifier = if (lcdMode !is LcdMode.ActiveMiniGame) {
     Modifier.pointerInput(Unit) {
       var totalDx = 0f
       var totalDy = 0f
@@ -2123,26 +2382,21 @@ private fun TamagotchiLcdViewport(
 
       is LcdMode.GameMenu -> {
         GameMenuLcd(
+          species = snapshot.species,
           focusedIndex = lcdMode.focusedIndex,
-          onSelectSnackCatch = onOpenSnackCatch,
-          onSelectMemory = onOpenMemory,
+          onSelectGame = onOpenMiniGame,
         )
       }
 
-      LcdMode.SnackCatchGame -> {
-        SnackCatchLcd(
+      is LcdMode.ActiveMiniGame -> {
+        SpeciesMiniGameLcd(
+          spec = lcdMode.spec,
           basketX = snackBasketX,
           onDragBasket = onDragSnackBasket,
-          collectTrigger = snackCollectTrigger,
-          onFinish = { coins -> onFinishMiniGame("Snack Catch", coins) },
-        )
-      }
-
-      LcdMode.PixelMemoryGame -> {
-        PixelMemoryLcd(
-          focusedIndex = memoryFocusedIndex,
-          flipTrigger = memoryFlipTrigger,
-          onFinish = { coins -> onFinishMiniGame("Pixel Memory", coins) },
+          hopTrigger = hopTrigger,
+          focusedCellIndex = miniGameCellIndex,
+          actionTrigger = miniGameActionTrigger,
+          onFinish = { coins -> onFinishMiniGame(lcdMode.spec.title, coins) },
         )
       }
 

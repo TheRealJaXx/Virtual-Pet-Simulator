@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -25,9 +27,12 @@ import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.SportsScore
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,12 +56,18 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aistudio.pocketpal.shared.MiniGameEngine
+import com.aistudio.pocketpal.shared.PetMiniGameCatalog
+import com.aistudio.pocketpal.shared.PetMiniGameSpec
 import com.aistudio.pocketpal.shared.PetSnapshot
+import com.aistudio.pocketpal.shared.PetSpecies
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.random.Random
@@ -82,8 +94,8 @@ internal fun StatsViewerLcd(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      IconButton(onClick = onPrevPage, modifier = Modifier.size(32.dp)) {
-        Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous stats page")
+      IconButton(onClick = onPrevPage) {
+        Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous stats page", modifier = Modifier.size(22.dp))
       }
       Surface(
         shape = RoundedCornerShape(8.dp),
@@ -97,8 +109,8 @@ internal fun StatsViewerLcd(
           modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
         )
       }
-      IconButton(onClick = onNextPage, modifier = Modifier.size(32.dp)) {
-        Icon(Icons.Filled.ChevronRight, contentDescription = "Next stats page")
+      IconButton(onClick = onNextPage) {
+        Icon(Icons.Filled.ChevronRight, contentDescription = "Next stats page", modifier = Modifier.size(22.dp))
       }
     }
 
@@ -200,16 +212,31 @@ private fun LcdStatBarRow(
   }
 }
 
+private fun engineIcon(engine: MiniGameEngine): ImageVector = when (engine) {
+  MiniGameEngine.CATCHER -> Icons.Filled.Cookie
+  MiniGameEngine.TIMING_HOP -> Icons.Filled.Bolt
+  MiniGameEngine.SPOT_TAP -> Icons.Filled.TouchApp
+  MiniGameEngine.MEMORY_MATCH -> Icons.Filled.GridView
+}
+
+private fun engineShortLabel(engine: MiniGameEngine): String = when (engine) {
+  MiniGameEngine.CATCHER -> "Catcher"
+  MiniGameEngine.TIMING_HOP -> "Hop & Dash"
+  MiniGameEngine.SPOT_TAP -> "Quick Tap"
+  MiniGameEngine.MEMORY_MATCH -> "Memory"
+}
+
 @Composable
 internal fun GameMenuLcd(
+  species: PetSpecies,
   focusedIndex: Int,
-  onSelectSnackCatch: () -> Unit,
-  onSelectMemory: () -> Unit,
+  onSelectGame: (Int, PetMiniGameSpec) -> Unit,
 ) {
+  val games = remember(species) { PetMiniGameCatalog.gamesFor(species) }
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(12.dp)
+      .padding(10.dp)
       .testTag("lcd_game_menu"),
     verticalArrangement = Arrangement.SpaceBetween,
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -219,7 +246,7 @@ internal fun GameMenuLcd(
       color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
     ) {
       Text(
-        text = "PLAY • Pick a Mini-Game",
+        text = "${species.displayName.uppercase()} • Pick Mini-Game",
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
@@ -229,21 +256,17 @@ internal fun GameMenuLcd(
 
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      val games = listOf(
-        Triple("Snack Catch", Icons.Filled.Cookie, onSelectSnackCatch),
-        Triple("Memory", Icons.Filled.GridView, onSelectMemory),
-      )
-      games.forEachIndexed { idx, (title, icon, onClick) ->
+      games.forEachIndexed { idx, spec ->
         val focused = idx == focusedIndex
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = if (focused) {
             MaterialTheme.colorScheme.primaryContainer
           } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
           },
           modifier = Modifier
             .weight(1f)
@@ -253,33 +276,88 @@ internal fun GameMenuLcd(
               color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
               shape = RoundedCornerShape(14.dp),
             )
-            .clickable { onClick() }
+            .clickable { onSelectGame(idx, spec) }
             .testTag("lcd_game_option_$idx"),
         ) {
           Column(
-            modifier = Modifier.padding(vertical = 18.dp, horizontal = 8.dp),
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             Icon(
-              imageVector = icon,
-              contentDescription = title,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(34.dp),
+              imageVector = engineIcon(spec.engine),
+              contentDescription = spec.title,
+              tint = Color(spec.targetColorHex),
+              modifier = Modifier.size(30.dp),
             )
             Text(
-              text = title,
+              text = spec.title,
               style = MaterialTheme.typography.titleSmall,
               fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
               color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
               maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = engineShortLabel(spec.engine),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+            )
+            Text(
+              text = spec.tagline,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
       }
     }
 
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(2.dp))
+  }
+}
+
+@Composable
+internal fun SpeciesMiniGameLcd(
+  spec: PetMiniGameSpec,
+  basketX: Float,
+  onDragBasket: (Float) -> Unit,
+  hopTrigger: Int,
+  focusedCellIndex: Int,
+  actionTrigger: Int,
+  onFinish: (coins: Int) -> Unit,
+) {
+  when (spec.engine) {
+    MiniGameEngine.CATCHER -> SnackCatchLcd(
+      spec = spec,
+      basketX = basketX,
+      onDragBasket = onDragBasket,
+      collectTrigger = actionTrigger,
+      onFinish = onFinish,
+    )
+    MiniGameEngine.TIMING_HOP -> TimingHopLcd(
+      spec = spec,
+      hopTrigger = hopTrigger,
+      collectTrigger = actionTrigger,
+      onFinish = onFinish,
+    )
+    MiniGameEngine.SPOT_TAP -> SpotTapLcd(
+      spec = spec,
+      focusedIndex = focusedCellIndex,
+      tapTrigger = actionTrigger,
+      onFinish = onFinish,
+    )
+    MiniGameEngine.MEMORY_MATCH -> PixelMemoryLcd(
+      spec = spec,
+      focusedIndex = focusedCellIndex,
+      flipTrigger = actionTrigger,
+      onFinish = onFinish,
+    )
   }
 }
 
@@ -294,23 +372,24 @@ private data class LcdFallingSnack(
 
 @Composable
 internal fun SnackCatchLcd(
+  spec: PetMiniGameSpec = PetMiniGameCatalog.gamesFor(PetSpecies.DOG).first(),
   basketX: Float,
   onDragBasket: (Float) -> Unit,
   collectTrigger: Int,
   onFinish: (coins: Int) -> Unit,
 ) {
   val durationMillis = 20_000L
-  var score by remember { mutableIntStateOf(0) }
-  var remainingMillis by remember { mutableLongStateOf(durationMillis) }
-  var finished by remember { mutableStateOf(false) }
-  var snacks by remember { mutableStateOf<List<LcdFallingSnack>>(emptyList()) }
+  var score by remember(spec.id) { mutableIntStateOf(0) }
+  var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
+  var finished by remember(spec.id) { mutableStateOf(false) }
+  var snacks by remember(spec.id) { mutableStateOf<List<LcdFallingSnack>>(emptyList()) }
   var currentBasketX by remember { mutableStateOf(basketX) }
   currentBasketX = basketX
 
   val timeLeftSec = ((remainingMillis + 999L) / 1000L).toInt().coerceIn(0, 20)
   val timerFraction = (remainingMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(spec.id) {
     val startTime = System.currentTimeMillis()
     var nextId = 1
     var tick = 0
@@ -324,13 +403,14 @@ internal fun SnackCatchLcd(
       }
       delay(33L)
       tick++
-      val spawned = if (tick % 14 == 0) {
+      val spawnEvery = (14f / spec.speedScale).toInt().coerceIn(9, 18)
+      val spawned = if (tick % spawnEvery == 0) {
         val roll = Random.nextFloat()
         snacks + LcdFallingSnack(
           id = nextId++,
           xFraction = Random.nextFloat().coerceIn(0.10f, 0.90f),
           yFraction = 0.05f,
-          speed = 0.017f + Random.nextFloat() * 0.011f,
+          speed = (0.017f + Random.nextFloat() * 0.011f) * spec.speedScale,
           isBurnt = roll < 0.22f,
           isGolden = roll > 0.84f,
         )
@@ -370,51 +450,12 @@ internal fun SnackCatchLcd(
       .testTag("lcd_snack_catch"),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (timeLeftSec <= 5) {
-          MaterialTheme.colorScheme.errorContainer
-        } else {
-          MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-        },
-      ) {
-        Text(
-          text = "Time ${timeLeftSec}s",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color = if (timeLeftSec <= 5) {
-            MaterialTheme.colorScheme.onErrorContainer
-          } else {
-            MaterialTheme.colorScheme.onSurface
-          },
-          modifier = Modifier
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-            .testTag("snack_catch_timer"),
-        )
-      }
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-      ) {
-        Text(
-          text = "Score: $score",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-      }
-    }
+    LcdMiniGameHud(title = spec.title, timeLeftSec = timeLeftSec, score = score)
 
     if (!finished) {
       LinearProgressIndicator(
         progress = { timerFraction },
-        color = if (timeLeftSec <= 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        color = if (timeLeftSec <= 5) MaterialTheme.colorScheme.error else Color(spec.targetColorHex),
         trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
         modifier = Modifier
           .fillMaxWidth()
@@ -423,15 +464,15 @@ internal fun SnackCatchLcd(
       )
 
       val basketColor = MaterialTheme.colorScheme.primary
-      val berryColor = Color(0xFFE06D53)
-      val goldColor = Color(0xFFF2B705)
-      val burntColor = Color(0xFF3E3530)
+      val berryColor = Color(spec.targetColorHex)
+      val goldColor = Color(spec.goldColorHex)
+      val burntColor = Color(spec.hazardColorHex)
 
       Canvas(
         modifier = Modifier
           .fillMaxWidth()
           .weight(1f)
-          .pointerInput(Unit) {
+          .pointerInput(spec.id) {
             detectHorizontalDragGestures { _, dragAmount ->
               if (size.width > 0) {
                 onDragBasket((currentBasketX + dragAmount / size.width).coerceIn(0.12f, 0.88f))
@@ -467,42 +508,395 @@ internal fun SnackCatchLcd(
         )
       }
     } else {
-      Box(
+      LcdGameFinishedCard(
+        headline = "Time's Up! Score: $score",
+        coinsEarned = coinsEarned,
+        onCollect = { onFinish(coinsEarned) },
+      )
+    }
+  }
+}
+
+private data class HopObject(
+  val id: Int,
+  val xFraction: Float,
+  val isReward: Boolean,
+  val isGold: Boolean,
+)
+
+@Composable
+internal fun TimingHopLcd(
+  spec: PetMiniGameSpec,
+  hopTrigger: Int,
+  collectTrigger: Int,
+  onFinish: (coins: Int) -> Unit,
+) {
+  val durationMillis = 20_000L
+  var score by remember(spec.id) { mutableIntStateOf(0) }
+  var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
+  var finished by remember(spec.id) { mutableStateOf(false) }
+  var playerHeight by remember(spec.id) { mutableFloatStateOf(0f) } // 0 = ground, up to 1.0 = peak jump
+  var velocityY by remember(spec.id) { mutableFloatStateOf(0f) }
+  var objects by remember(spec.id) { mutableStateOf<List<HopObject>>(emptyList()) }
+
+  val triggerHop: () -> Unit = {
+    if (!finished && playerHeight <= 0.08f) {
+      velocityY = 0.088f
+    }
+  }
+
+  LaunchedEffect(hopTrigger, actionTriggerKey(actionTrigger = collectTrigger, finished = finished)) {
+    if (!finished && (hopTrigger > 0 || collectTrigger > 0)) {
+      triggerHop()
+    }
+  }
+
+  val coinsEarned = (score * 2).coerceIn(0, 40)
+  LaunchedEffect(collectTrigger, finished) {
+    if (finished && collectTrigger > 0) {
+      onFinish(coinsEarned)
+    }
+  }
+
+  val timeLeftSec = ((remainingMillis + 999L) / 1000L).toInt().coerceIn(0, 20)
+  val timerFraction = (remainingMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+
+  LaunchedEffect(spec.id) {
+    val startTime = System.currentTimeMillis()
+    var nextId = 1
+    var tick = 0
+    while (true) {
+      val elapsed = System.currentTimeMillis() - startTime
+      val left = (durationMillis - elapsed).coerceAtLeast(0L)
+      remainingMillis = left
+      if (left <= 0L) {
+        finished = true
+        break
+      }
+      delay(33L)
+      tick++
+
+      // Jump physics
+      if (playerHeight > 0f || velocityY > 0f) {
+        playerHeight += velocityY
+        velocityY -= 0.0068f
+        if (playerHeight <= 0f) {
+          playerHeight = 0f
+          velocityY = 0f
+        }
+      }
+
+      val spawnEvery = (22f / spec.speedScale).toInt().coerceIn(14, 28)
+      val spawned = if (tick % spawnEvery == 0) {
+        val roll = Random.nextFloat()
+        objects + HopObject(
+          id = nextId++,
+          xFraction = 1.04f,
+          isReward = roll > 0.45f,
+          isGold = roll > 0.85f,
+        )
+      } else {
+        objects
+      }
+
+      val kept = mutableListOf<HopObject>()
+      val stepX = 0.022f * spec.speedScale
+      for (obj in spawned) {
+        val nx = obj.xFraction - stepX
+        val inPlayerCol = abs(nx - 0.20f) < 0.065f
+        if (inPlayerCol) {
+          if (obj.isReward) {
+            // Collect star in the air OR slightly above ground
+            if (playerHeight >= 0.20f) {
+              score += if (obj.isGold) 3 else 2
+              continue
+            }
+          } else {
+            // Ground obstacle hits if player is low
+            if (playerHeight < 0.28f) {
+              score = (score - 1).coerceAtLeast(0)
+              continue
+            }
+          }
+        }
+        if (nx <= 0.02f && !obj.isReward) {
+          // Successfully cleared obstacle
+          score += 1
+        } else if (nx > 0.02f) {
+          kept.add(obj.copy(xFraction = nx))
+        }
+      }
+      objects = kept
+    }
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(8.dp)
+      .testTag("lcd_timing_hop"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    LcdMiniGameHud(title = spec.title, timeLeftSec = timeLeftSec, score = score)
+
+    if (!finished) {
+      LinearProgressIndicator(
+        progress = { timerFraction },
+        color = if (timeLeftSec <= 5) MaterialTheme.colorScheme.error else Color(spec.targetColorHex),
+        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(5.dp)
+          .clip(RoundedCornerShape(3.dp)),
+      )
+
+      val runnerColor = Color(spec.targetColorHex)
+      val goldColor = Color(spec.goldColorHex)
+      val hazardColor = Color(spec.hazardColorHex)
+      val trackColor = MaterialTheme.colorScheme.outline
+
+      Canvas(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .pointerInput(spec.id) {
+            detectTapGestures { triggerHop() }
+          },
+      ) {
+        val groundY = size.height * 0.84f
+        drawLine(
+          color = trackColor,
+          start = Offset(0f, groundY + 14f),
+          end = Offset(size.width, groundY + 14f),
+          strokeWidth = 4f,
+        )
+
+        // Runner sprite block
+        val py = groundY - playerHeight.coerceIn(0f, 1.1f) * (size.height * 0.56f)
+        val px = size.width * 0.20f
+        drawRoundRect(
+          color = Color(0xFF141424),
+          topLeft = Offset(px - 18f, py - 18f),
+          size = Size(36f, 36f),
+          cornerRadius = CornerRadius(10f, 10f),
+        )
+        drawRoundRect(
+          color = runnerColor,
+          topLeft = Offset(px - 14f, py - 14f),
+          size = Size(28f, 28f),
+          cornerRadius = CornerRadius(8f, 8f),
+        )
+
+        objects.forEach { obj ->
+          val ox = obj.xFraction * size.width
+          if (obj.isReward) {
+            val oy = size.height * 0.36f
+            drawRoundRect(
+              color = if (obj.isGold) goldColor else runnerColor,
+              topLeft = Offset(ox - 12f, oy - 12f),
+              size = Size(24f, 24f),
+              cornerRadius = CornerRadius(12f, 12f),
+            )
+          } else {
+            val oy = groundY - 4f
+            drawRoundRect(
+              color = hazardColor,
+              topLeft = Offset(ox - 12f, oy - 16f),
+              size = Size(24f, 32f),
+              cornerRadius = CornerRadius(5f, 5f),
+            )
+          }
+        }
+      }
+
+      Text(
+        text = "Tap screen or press Left / Right / Enter to jump!",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    } else {
+      LcdGameFinishedCard(
+        headline = "Run Complete! Score: $score",
+        coinsEarned = coinsEarned,
+        onCollect = { onFinish(coinsEarned) },
+      )
+    }
+  }
+}
+
+private fun actionTriggerKey(actionTrigger: Int, finished: Boolean): Int =
+  if (finished) -1 else actionTrigger
+
+private enum class SpotCellKind { EMPTY, TARGET, GOLD, HAZARD }
+
+@Composable
+internal fun SpotTapLcd(
+  spec: PetMiniGameSpec,
+  focusedIndex: Int,
+  tapTrigger: Int,
+  onFinish: (coins: Int) -> Unit,
+) {
+  val durationMillis = 20_000L
+  var score by remember(spec.id) { mutableIntStateOf(0) }
+  var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
+  var finished by remember(spec.id) { mutableStateOf(false) }
+  var cells by remember(spec.id) { mutableStateOf(List(9) { SpotCellKind.EMPTY }) }
+
+  val coinsEarned = (score * 2).coerceIn(0, 40)
+  val safeFocused = focusedIndex.coerceIn(0, 8)
+
+  val tapCell: (Int) -> Unit = { idx ->
+    if (!finished && idx in cells.indices) {
+      when (cells[idx]) {
+        SpotCellKind.TARGET -> {
+          score += 1
+          cells = cells.toMutableList().apply { this[idx] = SpotCellKind.EMPTY }
+        }
+        SpotCellKind.GOLD -> {
+          score += 3
+          cells = cells.toMutableList().apply { this[idx] = SpotCellKind.EMPTY }
+        }
+        SpotCellKind.HAZARD -> {
+          score = (score - 2).coerceAtLeast(0)
+          cells = cells.toMutableList().apply { this[idx] = SpotCellKind.EMPTY }
+        }
+        SpotCellKind.EMPTY -> Unit
+      }
+    }
+  }
+
+  LaunchedEffect(tapTrigger, finished) {
+    if (tapTrigger > 0) {
+      if (finished) {
+        onFinish(coinsEarned)
+      } else {
+        tapCell(safeFocused)
+      }
+    }
+  }
+
+  val timeLeftSec = ((remainingMillis + 999L) / 1000L).toInt().coerceIn(0, 20)
+  val timerFraction = (remainingMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+
+  LaunchedEffect(spec.id) {
+    val startTime = System.currentTimeMillis()
+    val stepDelay = (580L / spec.speedScale).toLong().coerceIn(360L, 750L)
+    while (true) {
+      val elapsed = System.currentTimeMillis() - startTime
+      val left = (durationMillis - elapsed).coerceAtLeast(0L)
+      remainingMillis = left
+      if (left <= 0L) {
+        finished = true
+        break
+      }
+      val activeSlots = (0 until 9).shuffled().take(3)
+      val nextCells = MutableList(9) { SpotCellKind.EMPTY }
+      activeSlots.forEachIndexed { idx, slot ->
+        val roll = Random.nextFloat()
+        nextCells[slot] = when {
+          idx == 2 && roll < 0.55f -> SpotCellKind.HAZARD
+          roll > 0.78f -> SpotCellKind.GOLD
+          else -> SpotCellKind.TARGET
+        }
+      }
+      cells = nextCells
+      delay(stepDelay)
+    }
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(8.dp)
+      .testTag("lcd_spot_tap"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    LcdMiniGameHud(title = spec.title, timeLeftSec = timeLeftSec, score = score)
+
+    if (!finished) {
+      LinearProgressIndicator(
+        progress = { timerFraction },
+        color = if (timeLeftSec <= 5) MaterialTheme.colorScheme.error else Color(spec.targetColorHex),
+        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(5.dp)
+          .clip(RoundedCornerShape(3.dp)),
+      )
+
+      Column(
         modifier = Modifier
           .fillMaxWidth()
           .weight(1f),
-        contentAlignment = Alignment.Center,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        for (row in 0 until 3) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Text(
-              text = "Time's Up! Score: $score",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "+$coinsEarned Coins",
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.secondary,
-              fontWeight = FontWeight.Bold,
-            )
-            Button(
-              onClick = { onFinish(coinsEarned) },
-              contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-              modifier = Modifier.testTag("lcd_game_collect_button"),
-            ) {
-              Text("Collect", style = MaterialTheme.typography.labelLarge)
+            for (col in 0 until 3) {
+              val idx = row * 3 + col
+              val kind = cells[idx]
+              val isFocused = idx == safeFocused
+              val bgColor = when (kind) {
+                SpotCellKind.EMPTY -> MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+                SpotCellKind.TARGET -> Color(spec.targetColorHex).copy(alpha = 0.25f)
+                SpotCellKind.GOLD -> Color(spec.goldColorHex).copy(alpha = 0.30f)
+                SpotCellKind.HAZARD -> Color(spec.hazardColorHex).copy(alpha = 0.22f)
+              }
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = bgColor,
+                modifier = Modifier
+                  .weight(1f)
+                  .fillMaxSize()
+                  .clip(RoundedCornerShape(10.dp))
+                  .border(
+                    width = if (isFocused) 2.5.dp else 1.dp,
+                    color = if (isFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    shape = RoundedCornerShape(10.dp),
+                  )
+                  .clickable { tapCell(idx) },
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  when (kind) {
+                    SpotCellKind.TARGET -> Icon(
+                      imageVector = Icons.Filled.Star,
+                      contentDescription = "Target",
+                      tint = Color(spec.targetColorHex),
+                      modifier = Modifier.size(22.dp),
+                    )
+                    SpotCellKind.GOLD -> Icon(
+                      imageVector = Icons.Filled.SportsScore,
+                      contentDescription = "Bonus target",
+                      tint = Color(spec.goldColorHex),
+                      modifier = Modifier.size(24.dp),
+                    )
+                    SpotCellKind.HAZARD -> Text(
+                      text = "X",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(spec.hazardColorHex),
+                    )
+                    SpotCellKind.EMPTY -> Unit
+                  }
+                }
+              }
             }
           }
         }
       }
+    } else {
+      LcdGameFinishedCard(
+        headline = "Forage Done! Score: $score",
+        coinsEarned = coinsEarned,
+        onCollect = { onFinish(coinsEarned) },
+      )
     }
   }
 }
@@ -516,6 +910,7 @@ private data class LcdMemoryTile(
 
 @Composable
 internal fun PixelMemoryLcd(
+  spec: PetMiniGameSpec = PetMiniGameCatalog.gamesFor(PetSpecies.UNICORN).last(),
   focusedIndex: Int,
   flipTrigger: Int,
   onFinish: (coins: Int) -> Unit,
@@ -531,16 +926,16 @@ internal fun PixelMemoryLcd(
     )
   }
 
-  var tiles by remember {
+  var tiles by remember(spec.id) {
     mutableStateOf(
       (0 until 6).flatMap { listOf(it, it) }
         .shuffled()
         .mapIndexed { idx, sym -> LcdMemoryTile(index = idx, symbolId = sym) }
     )
   }
-  var selectedIndices by remember { mutableStateOf<List<Int>>(emptyList()) }
-  var moves by remember { mutableIntStateOf(0) }
-  var locked by remember { mutableStateOf(false) }
+  var selectedIndices by remember(spec.id) { mutableStateOf<List<Int>>(emptyList()) }
+  var moves by remember(spec.id) { mutableIntStateOf(0) }
+  var locked by remember(spec.id) { mutableStateOf(false) }
 
   val allMatched = tiles.all { it.matched }
   val coinsEarned = (30 - moves).coerceIn(6, 30)
@@ -572,7 +967,7 @@ internal fun PixelMemoryLcd(
   LaunchedEffect(selectedIndices) {
     if (selectedIndices.size == 2) {
       locked = true
-      delay(500L)
+      delay(480L)
       val (a, b) = selectedIndices
       val tileA = tiles[a]
       val tileB = tiles[b]
@@ -607,7 +1002,7 @@ internal fun PixelMemoryLcd(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
       ) {
         Text(
-          text = "Memory",
+          text = spec.title,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -669,7 +1064,7 @@ internal fun PixelMemoryLcd(
                     imageVector = if (isFaceUp) icons[tile.symbolId] else Icons.Filled.QuestionMark,
                     contentDescription = if (isFaceUp) "Revealed card" else "Hidden card",
                     tint = if (tile.matched) {
-                      MaterialTheme.colorScheme.secondary
+                      Color(spec.targetColorHex)
                     } else if (isFaceUp) {
                       MaterialTheme.colorScheme.primary
                     } else {
@@ -684,41 +1079,100 @@ internal fun PixelMemoryLcd(
         }
       }
     } else {
-      Box(
+      LcdGameFinishedCard(
+        headline = "All Matched! ($moves moves)",
+        coinsEarned = coinsEarned,
+        onCollect = { onFinish(coinsEarned) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun LcdMiniGameHud(
+  title: String,
+  timeLeftSec: Int,
+  score: Int,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(8.dp),
+      color = if (timeLeftSec <= 5) {
+        MaterialTheme.colorScheme.errorContainer
+      } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+      },
+    ) {
+      Text(
+        text = "$title • ${timeLeftSec}s",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = if (timeLeftSec <= 5) {
+          MaterialTheme.colorScheme.onErrorContainer
+        } else {
+          MaterialTheme.colorScheme.onSurface
+        },
         modifier = Modifier
-          .fillMaxWidth()
-          .weight(1f),
-        contentAlignment = Alignment.Center,
+          .padding(horizontal = 8.dp, vertical = 3.dp)
+          .testTag("snack_catch_timer"),
+      )
+    }
+    Surface(
+      shape = RoundedCornerShape(8.dp),
+      color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+    ) {
+      Text(
+        text = "Score: $score",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun LcdGameFinishedCard(
+  headline: String,
+  coinsEarned: Int,
+  onCollect: () -> Unit,
+) {
+  Box(
+    modifier = Modifier.fillMaxSize(),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        Text(
+          text = headline,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.Center,
+        )
+        Text(
+          text = "+$coinsEarned Coins",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.secondary,
+          fontWeight = FontWeight.Bold,
+        )
+        Button(
+          onClick = onCollect,
+          contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+          modifier = Modifier.testTag("lcd_game_collect_button"),
         ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = "All Matched! ($moves moves)",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              textAlign = TextAlign.Center,
-            )
-            Text(
-              text = "+$coinsEarned Coins",
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.secondary,
-              fontWeight = FontWeight.Bold,
-            )
-            Button(
-              onClick = { onFinish(coinsEarned) },
-              contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-              modifier = Modifier.testTag("lcd_game_collect_button"),
-            ) {
-              Text("Collect", style = MaterialTheme.typography.labelLarge)
-            }
-          }
+          Text("Collect", style = MaterialTheme.typography.labelLarge)
         }
       }
     }

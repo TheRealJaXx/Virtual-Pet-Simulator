@@ -280,6 +280,54 @@ object PixelSpriteAtlas {
         EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsB.alienAdult0 else PetSpriteGridsB.alienAdult1
         EvolutionStage.EGG -> eggFrame0
       }
+      PetSpecies.HAMSTER -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsC.hamsterBaby0 else PetSpriteGridsC.hamsterBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsC.hamsterTeen0 else PetSpriteGridsC.hamsterTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsC.hamsterAdult0 else PetSpriteGridsC.hamsterAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.FERRET -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsC.ferretBaby0 else PetSpriteGridsC.ferretBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsC.ferretTeen0 else PetSpriteGridsC.ferretTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsC.ferretAdult0 else PetSpriteGridsC.ferretAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.HEDGEHOG -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsC.hedgehogBaby0 else PetSpriteGridsC.hedgehogBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsC.hedgehogTeen0 else PetSpriteGridsC.hedgehogTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsC.hedgehogAdult0 else PetSpriteGridsC.hedgehogAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.DINOSAUR -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsC.dinosaurBaby0 else PetSpriteGridsC.dinosaurBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsC.dinosaurTeen0 else PetSpriteGridsC.dinosaurTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsC.dinosaurAdult0 else PetSpriteGridsC.dinosaurAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.UNICORN -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsD.unicornBaby0 else PetSpriteGridsD.unicornBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsD.unicornTeen0 else PetSpriteGridsD.unicornTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsD.unicornAdult0 else PetSpriteGridsD.unicornAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.PENGUIN -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsD.penguinBaby0 else PetSpriteGridsD.penguinBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsD.penguinTeen0 else PetSpriteGridsD.penguinTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsD.penguinAdult0 else PetSpriteGridsD.penguinAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.FOX -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsD.foxBaby0 else PetSpriteGridsD.foxBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsD.foxTeen0 else PetSpriteGridsD.foxTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsD.foxAdult0 else PetSpriteGridsD.foxAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
+      PetSpecies.FROG -> when (stage) {
+        EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsD.frogBaby0 else PetSpriteGridsD.frogBaby1
+        EvolutionStage.TEEN -> if (idx == 0) PetSpriteGridsD.frogTeen0 else PetSpriteGridsD.frogTeen1
+        EvolutionStage.ADULT -> if (idx == 0) PetSpriteGridsD.frogAdult0 else PetSpriteGridsD.frogAdult1
+        EvolutionStage.EGG -> eggFrame0
+      }
     }
   }
 
@@ -382,6 +430,62 @@ object PixelSpriteAtlas {
       bellyHex = 0xFFB8F59E,
       cheekHex = 0xFF4A258C,
       accentHex = 0xFF7B4AE2,
+    )
+    PetSpecies.HAMSTER -> SpeciesPaletteColors(
+      bodyHex = 0xFFF49D37,
+      shadowHex = 0xFFD46A1A,
+      bellyHex = 0xFFFFF4DC,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF8C522B,
+    )
+    PetSpecies.FERRET -> SpeciesPaletteColors(
+      bodyHex = 0xFFD18F4E,
+      shadowHex = 0xFF8C522B,
+      bellyHex = 0xFFFFF3DC,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF6C462F,
+    )
+    PetSpecies.HEDGEHOG -> SpeciesPaletteColors(
+      bodyHex = 0xFF8C522B,
+      shadowHex = 0xFF5D341B,
+      bellyHex = 0xFFFFE5C2,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF78D638,
+    )
+    PetSpecies.DINOSAUR -> SpeciesPaletteColors(
+      bodyHex = 0xFF78D638,
+      shadowHex = 0xFF48942B,
+      bellyHex = 0xFFDDF57A,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFE63D2E,
+    )
+    PetSpecies.UNICORN -> SpeciesPaletteColors(
+      bodyHex = 0xFFFFF8FC,
+      shadowHex = 0xFFE1CDDA,
+      bellyHex = 0xFFFFFFFF,
+      cheekHex = 0xFFF57CA6,
+      accentHex = 0xFF5CD6FF,
+    )
+    PetSpecies.PENGUIN -> SpeciesPaletteColors(
+      bodyHex = 0xFF50526E,
+      shadowHex = 0xFF34364E,
+      bellyHex = 0xFFFFFDF9,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFFE63D2E,
+    )
+    PetSpecies.FOX -> SpeciesPaletteColors(
+      bodyHex = 0xFFF27D22,
+      shadowHex = 0xFFC75214,
+      bellyHex = 0xFFFFFBF2,
+      cheekHex = 0xFFF48FB1,
+      accentHex = 0xFF2D241E,
+    )
+    PetSpecies.FROG -> SpeciesPaletteColors(
+      bodyHex = 0xFF78D638,
+      shadowHex = 0xFF48942B,
+      bellyHex = 0xFFE8F7BA,
+      cheekHex = 0xFFF57CA6,
+      accentHex = 0xFFFFD230,
     )
   }
 

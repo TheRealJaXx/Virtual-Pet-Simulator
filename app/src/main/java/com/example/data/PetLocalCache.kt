@@ -52,6 +52,8 @@ class PetLocalCache(private val context: Context) {
     val THEME = stringPreferencesKey("pet_theme")
     val UNLOCKED_ACCESSORIES = stringPreferencesKey("pet_unlocked_accessories_json")
     val UNLOCKED_THEMES = stringPreferencesKey("pet_unlocked_themes_json")
+    val PET_SLOTS_JSON = stringPreferencesKey("pet_slots_json")
+    val ACTIVE_SLOT_ID = stringPreferencesKey("active_pet_slot_id")
     val LOGS_JSON = stringPreferencesKey("pet_local_logs_json")
     val CHECKIN_STREAK = intPreferencesKey("pet_checkin_streak")
     val CHECKIN_DAY = intPreferencesKey("pet_checkin_day")
@@ -66,12 +68,19 @@ class PetLocalCache(private val context: Context) {
     val DEV_BAKED_OFFSET_MILLIS = longPreferencesKey("dev_baked_offset_millis")
   }
 
+  private fun eggStartKey(slotId: String): Preferences.Key<Long> =
+    longPreferencesKey("pet_egg_start_millis_${normalizeSlotId(slotId)}")
+
   val nightLampFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
     prefs[Keys.NIGHT_LAMP] ?: false
   }
 
   val guestTestModeFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
     prefs[Keys.GUEST_TEST_MODE] ?: false
+  }
+
+  val activeSlotIdFlow: Flow<String> = context.petCacheStore.data.map { prefs ->
+    normalizeSlotId(prefs[Keys.ACTIVE_SLOT_ID])
   }
 
   suspend fun setNightLamp(enabled: Boolean) {
@@ -86,27 +95,65 @@ class PetLocalCache(private val context: Context) {
     }
   }
 
-  val eggStartMillisFlow: Flow<Long> = context.petCacheStore.data.map { prefs ->
-    prefs[Keys.EGG_START_MILLIS] ?: 0L
+  suspend fun setActiveSlotId(slotId: String) {
+    val clean = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.ACTIVE_SLOT_ID] = clean
+    }
   }
 
-  suspend fun ensureEggStartMillis(nowMillis: Long = System.currentTimeMillis()): Long {
+  val eggStartMillisMapFlow: Flow<Map<String, Long>> = context.petCacheStore.data.map { prefs ->
+    PetSnapshot.PET_SLOT_IDS.associateWith { slotId ->
+      val perSlot = prefs[eggStartKey(slotId)] ?: 0L
+      if (perSlot > 0L) {
+        perSlot
+      } else if (slotId == PetSnapshot.PET_SLOT_IDS.first()) {
+        prefs[Keys.EGG_START_MILLIS] ?: 0L
+      } else {
+        0L
+      }
+    }
+  }
+
+  suspend fun ensureEggStartMillis(
+    slotId: String = PetSnapshot.PET_SLOT_IDS.first(),
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Long {
+    val cleanSlot = normalizeSlotId(slotId)
+    val key = eggStartKey(cleanSlot)
     var resolved = nowMillis
     context.petCacheStore.edit { prefs ->
-      val existing = prefs[Keys.EGG_START_MILLIS] ?: 0L
+      val legacyPrimary = if (cleanSlot == PetSnapshot.PET_SLOT_IDS.first()) {
+        prefs[Keys.EGG_START_MILLIS] ?: 0L
+      } else {
+        0L
+      }
+      val existing = (prefs[key] ?: 0L).takeIf { it > 0L } ?: legacyPrimary
       if (existing > 0L) {
+        prefs[key] = existing
         resolved = existing
       } else {
-        prefs[Keys.EGG_START_MILLIS] = nowMillis
+        prefs[key] = nowMillis
+        if (cleanSlot == PetSnapshot.PET_SLOT_IDS.first()) {
+          prefs[Keys.EGG_START_MILLIS] = nowMillis
+        }
         resolved = nowMillis
       }
     }
     return resolved
   }
 
-  suspend fun setEggStartMillis(millis: Long) {
+  suspend fun setEggStartMillis(
+    slotId: String = PetSnapshot.PET_SLOT_IDS.first(),
+    millis: Long,
+  ) {
+    val cleanSlot = normalizeSlotId(slotId)
+    val key = eggStartKey(cleanSlot)
     context.petCacheStore.edit { prefs ->
-      prefs[Keys.EGG_START_MILLIS] = millis
+      prefs[key] = millis
+      if (cleanSlot == PetSnapshot.PET_SLOT_IDS.first()) {
+        prefs[Keys.EGG_START_MILLIS] = millis
+      }
     }
   }
 
@@ -204,42 +251,51 @@ class PetLocalCache(private val context: Context) {
   }
 
   suspend fun saveLocalProfile(profile: PetProfile) {
-    val snap = profile.toSnapshot()
+    val slotId = normalizeSlotId(profile.docId)
+    val normalizedProfile = profile.copy(docId = slotId)
     context.petCacheStore.edit { prefs ->
-      prefs[Keys.HAS_PET] = true
-      prefs[Keys.NAME] = snap.name
-      prefs[Keys.SPECIES] = snap.species.name
-      prefs[Keys.PALETTE] = snap.speciesPalette.name
-      prefs[Keys.STAGE] = snap.stage.name
-      prefs[Keys.XP] = snap.xp
-      prefs[Keys.COINS] = snap.coins
-      prefs[Keys.HUNGER] = snap.hunger
-      prefs[Keys.HYGIENE] = snap.hygiene
-      prefs[Keys.ENERGY] = snap.energy
-      prefs[Keys.HAPPINESS] = snap.happiness
-      prefs[Keys.HEALTH] = snap.health
-      prefs[Keys.EDUCATION] = snap.education
-      prefs[Keys.MUSIC] = snap.music
-      prefs[Keys.SLEEPING] = snap.sleeping
-      prefs[Keys.POOP_PRESENT] = snap.poopPresent
-      prefs[Keys.POOP_CREATED_AT] = snap.poopCreatedAtMillis
-      prefs[Keys.LAST_POOP_AT] = snap.lastPoopAtMillis
-      prefs[Keys.LOW_HUNGER_SINCE] = snap.lowHungerSinceMillis
-      prefs[Keys.SICK] = snap.sick
-      prefs[Keys.ACCESSORY] = snap.equippedAccessoryId
-      prefs[Keys.THEME] = snap.equippedThemeId
-      prefs[Keys.UNLOCKED_ACCESSORIES] = JSONArray(profile.unlockedAccessories).toString()
-      prefs[Keys.UNLOCKED_THEMES] = JSONArray(profile.unlockedThemes).toString()
-      prefs[Keys.CHECKIN_STREAK] = snap.checkInStreak
-      prefs[Keys.CHECKIN_DAY] = snap.lastCheckInEpochDay
-      prefs[Keys.CREATED_AT] = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-      prefs[Keys.UPDATED_AT] = snap.updatedAtMillis
+      val currentMap = prefs.toSlotMap().toMutableMap()
+      currentMap[slotId] = normalizedProfile
+      prefs[Keys.PET_SLOTS_JSON] = encodeSlotMap(currentMap)
+      prefs[Keys.HAS_PET] = currentMap.isNotEmpty()
+      if (slotId == PetSnapshot.PET_SLOT_IDS.first()) {
+        writePrimarySummaryKeys(prefs, normalizedProfile)
+      }
       prefs[Keys.REVISION] = (prefs[Keys.REVISION] ?: 0L) + 1L
     }
   }
 
-  fun observeLocalProfile(): Flow<PetProfile?> = context.petCacheStore.data.map { prefs ->
-    if (prefs[Keys.HAS_PET] != true) null else prefs.toProfile()
+  suspend fun deleteLocalSlot(slotId: String) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val currentMap = prefs.toSlotMap().toMutableMap()
+      currentMap.remove(cleanSlot)
+      prefs[Keys.PET_SLOTS_JSON] = encodeSlotMap(currentMap)
+      prefs[Keys.HAS_PET] = currentMap.isNotEmpty()
+      prefs[eggStartKey(cleanSlot)] = 0L
+      if (cleanSlot == PetSnapshot.PET_SLOT_IDS.first()) {
+        prefs[Keys.EGG_START_MILLIS] = 0L
+      }
+      val nextActive = PetSnapshot.PET_SLOT_IDS.firstOrNull { currentMap.containsKey(it) }
+        ?: PetSnapshot.PET_SLOT_IDS.first()
+      prefs[Keys.ACTIVE_SLOT_ID] = nextActive
+      val primary = currentMap[PetSnapshot.PET_SLOT_IDS.first()]
+      if (primary != null) {
+        writePrimarySummaryKeys(prefs, primary)
+      }
+      prefs[Keys.REVISION] = (prefs[Keys.REVISION] ?: 0L) + 1L
+    }
+  }
+
+  fun observeLocalPets(): Flow<List<PetProfile>> = context.petCacheStore.data.map { prefs ->
+    prefs.toOrderedProfiles()
+  }
+
+  suspend fun readLocalPets(): List<PetProfile> =
+    context.petCacheStore.data.first().toOrderedProfiles()
+
+  fun observeLocalProfile(): Flow<PetProfile?> = observeLocalPets().map { list ->
+    list.firstOrNull()
   }
 
   suspend fun appendLocalLog(
@@ -303,20 +359,185 @@ class PetLocalCache(private val context: Context) {
 
   suspend fun readSnapshotOrNull(): PetSnapshot? {
     val prefs = context.petCacheStore.data.first()
-    if (prefs[Keys.HAS_PET] != true) return null
-    return prefs.toSnapshot()
+    return prefs.toOrderedProfiles().firstOrNull()?.toSnapshot()
+      ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
   }
 
   fun observeSnapshot(): Flow<PetSnapshot?> = context.petCacheStore.data.map { prefs ->
-    if (prefs[Keys.HAS_PET] != true) null else prefs.toSnapshot()
+    prefs.toOrderedProfiles().firstOrNull()?.toSnapshot()
+      ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
   }
 
-  private fun Preferences.toProfile(): PetProfile {
-    val snap = toSnapshot()
+  private fun writePrimarySummaryKeys(
+    prefs: androidx.datastore.preferences.core.MutablePreferences,
+    profile: PetProfile,
+  ) {
+    val snap = profile.toSnapshot()
+    prefs[Keys.NAME] = snap.name
+    prefs[Keys.SPECIES] = snap.species.name
+    prefs[Keys.PALETTE] = snap.speciesPalette.name
+    prefs[Keys.STAGE] = snap.stage.name
+    prefs[Keys.XP] = snap.xp
+    prefs[Keys.COINS] = snap.coins
+    prefs[Keys.HUNGER] = snap.hunger
+    prefs[Keys.HYGIENE] = snap.hygiene
+    prefs[Keys.ENERGY] = snap.energy
+    prefs[Keys.HAPPINESS] = snap.happiness
+    prefs[Keys.HEALTH] = snap.health
+    prefs[Keys.EDUCATION] = snap.education
+    prefs[Keys.MUSIC] = snap.music
+    prefs[Keys.SLEEPING] = snap.sleeping
+    prefs[Keys.POOP_PRESENT] = snap.poopPresent
+    prefs[Keys.POOP_CREATED_AT] = snap.poopCreatedAtMillis
+    prefs[Keys.LAST_POOP_AT] = snap.lastPoopAtMillis
+    prefs[Keys.LOW_HUNGER_SINCE] = snap.lowHungerSinceMillis
+    prefs[Keys.SICK] = snap.sick
+    prefs[Keys.ACCESSORY] = snap.equippedAccessoryId
+    prefs[Keys.THEME] = snap.equippedThemeId
+    prefs[Keys.UNLOCKED_ACCESSORIES] = JSONArray(profile.unlockedAccessories).toString()
+    prefs[Keys.UNLOCKED_THEMES] = JSONArray(profile.unlockedThemes).toString()
+    prefs[Keys.CHECKIN_STREAK] = snap.checkInStreak
+    prefs[Keys.CHECKIN_DAY] = snap.lastCheckInEpochDay
+    prefs[Keys.CREATED_AT] = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    prefs[Keys.UPDATED_AT] = snap.updatedAtMillis
+  }
+
+  private fun Preferences.toOrderedProfiles(): List<PetProfile> {
+    val map = toSlotMap()
+    val ordered = mutableListOf<PetProfile>()
+    for (slotId in PetSnapshot.PET_SLOT_IDS) {
+      map[slotId]?.let { ordered.add(it) }
+    }
+    for ((slotId, profile) in map) {
+      if (slotId !in PetSnapshot.PET_SLOT_IDS) {
+        ordered.add(profile)
+      }
+    }
+    return ordered
+  }
+
+  private fun Preferences.toSlotMap(): Map<String, PetProfile> {
+    val rawJson = this[Keys.PET_SLOTS_JSON]
+    if (!rawJson.isNullOrBlank()) {
+      val parsed = parseSlotMap(rawJson)
+      if (parsed.isNotEmpty() || rawJson == "{}") {
+        return parsed
+      }
+    }
+    if (this[Keys.HAS_PET] == true) {
+      val legacy = toLegacyProfile()
+      return mapOf(PetSnapshot.PET_SLOT_IDS.first() to legacy)
+    }
+    return emptyMap()
+  }
+
+  private fun encodeSlotMap(map: Map<String, PetProfile>): String {
+    val root = JSONObject()
+    for (slotId in PetSnapshot.PET_SLOT_IDS) {
+      val p = map[slotId] ?: continue
+      root.put(slotId, profileToJson(p.copy(docId = slotId)))
+    }
+    return root.toString()
+  }
+
+  private fun parseSlotMap(raw: String): Map<String, PetProfile> {
+    return try {
+      val root = JSONObject(raw)
+      val out = linkedMapOf<String, PetProfile>()
+      for (slotId in PetSnapshot.PET_SLOT_IDS) {
+        val obj = root.optJSONObject(slotId) ?: continue
+        out[slotId] = jsonToProfile(slotId, obj)
+      }
+      out
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  private fun profileToJson(p: PetProfile): JSONObject = JSONObject().apply {
+    put("docId", normalizeSlotId(p.docId))
+    put("userId", p.userId)
+    put("name", p.name)
+    put("species", p.species)
+    put("speciesPalette", p.speciesPalette)
+    put("stage", p.stage)
+    put("xp", p.xp)
+    put("coins", p.coins)
+    put("hunger", p.hunger)
+    put("hygiene", p.hygiene)
+    put("energy", p.energy)
+    put("happiness", p.happiness)
+    put("health", p.health)
+    put("education", p.education)
+    put("music", p.music)
+    put("sleeping", p.sleeping)
+    put("poopPresent", p.poopPresent)
+    put("poopCreatedAtMillis", p.poopCreatedAtMillis)
+    put("lastPoopAtMillis", p.lastPoopAtMillis)
+    put("lowHungerSinceMillis", p.lowHungerSinceMillis)
+    put("sick", p.sick)
+    put("equippedAccessoryId", p.equippedAccessoryId)
+    put("unlockedAccessories", JSONArray(p.unlockedAccessories))
+    put("equippedThemeId", p.equippedThemeId)
+    put("unlockedThemes", JSONArray(p.unlockedThemes))
+    put("checkInStreak", p.checkInStreak)
+    put("lastCheckInEpochDay", p.lastCheckInEpochDay)
+    put("createdAtMillis", p.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+    put("updatedAtMillis", p.updatedAt?.toDate()?.time ?: System.currentTimeMillis())
+  }
+
+  private fun jsonToProfile(slotId: String, obj: JSONObject): PetProfile {
+    val now = System.currentTimeMillis()
+    val createdMillis = obj.optLong("createdAtMillis", now).takeIf { it > 0L } ?: now
+    val updatedMillis = obj.optLong("updatedAtMillis", now).takeIf { it > 0L } ?: now
+    val unlockedAccArr = obj.optJSONArray("unlockedAccessories")
+    val unlockedAcc = if (unlockedAccArr != null) {
+      List(unlockedAccArr.length()) { unlockedAccArr.optString(it) }.filter { it.isNotBlank() }
+    } else emptyList()
+    val unlockedThemeArr = obj.optJSONArray("unlockedThemes")
+    val unlockedThemes = if (unlockedThemeArr != null) {
+      List(unlockedThemeArr.length()) { unlockedThemeArr.optString(it) }.filter { it.isNotBlank() }
+    } else emptyList()
+
+    return PetProfile(
+      docId = slotId,
+      userId = obj.optString("userId", "local_guest"),
+      name = obj.optString("name", "Mochi").ifBlank { "Mochi" },
+      species = PetSpecies.fromNameOrDefault(obj.optString("species")).name,
+      speciesPalette = SpeciesPalette.fromNameOrDefault(obj.optString("speciesPalette")).name,
+      stage = EvolutionStage.fromNameOrDefault(obj.optString("stage")).name,
+      xp = obj.optLong("xp", 0L),
+      coins = obj.optLong("coins", 60L),
+      hunger = obj.optLong("hunger", 0L),
+      hygiene = obj.optLong("hygiene", 0L),
+      energy = obj.optLong("energy", 100L),
+      happiness = obj.optLong("happiness", 0L),
+      health = obj.optLong("health", 100L),
+      education = obj.optLong("education", 0L),
+      music = obj.optLong("music", 0L),
+      sleeping = obj.optBoolean("sleeping", false),
+      poopPresent = obj.optBoolean("poopPresent", false),
+      poopCreatedAtMillis = obj.optLong("poopCreatedAtMillis", 0L),
+      lastPoopAtMillis = obj.optLong("lastPoopAtMillis", now),
+      lowHungerSinceMillis = obj.optLong("lowHungerSinceMillis", 0L),
+      sick = obj.optBoolean("sick", false),
+      equippedAccessoryId = obj.optString("equippedAccessoryId", ""),
+      unlockedAccessories = unlockedAcc,
+      equippedThemeId = obj.optString("equippedThemeId", "COTTAGE_DAY").ifBlank { "COTTAGE_DAY" },
+      unlockedThemes = unlockedThemes.ifEmpty { listOf("COTTAGE_DAY") },
+      checkInStreak = obj.optLong("checkInStreak", 0L),
+      lastCheckInEpochDay = obj.optLong("lastCheckInEpochDay", 0L),
+      createdAt = Timestamp(Date(createdMillis)),
+      updatedAt = Timestamp(Date(updatedMillis)),
+    )
+  }
+
+  private fun Preferences.toLegacyProfile(): PetProfile {
+    val snap = toLegacySnapshot()
     val createdMillis = this[Keys.CREATED_AT] ?: System.currentTimeMillis()
     val updatedMillis = snap.updatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
     return PetProfile(
-      docId = "local_primary",
+      docId = PetSnapshot.PET_SLOT_IDS.first(),
       userId = "local_guest",
       name = snap.name,
       species = snap.species.name,
@@ -348,7 +569,7 @@ class PetLocalCache(private val context: Context) {
     )
   }
 
-  private fun Preferences.toSnapshot(): PetSnapshot = PetSnapshot(
+  private fun Preferences.toLegacySnapshot(): PetSnapshot = PetSnapshot(
     name = this[Keys.NAME] ?: "Mochi",
     species = PetSpecies.fromNameOrDefault(this[Keys.SPECIES]),
     speciesPalette = SpeciesPalette.fromNameOrDefault(this[Keys.PALETTE]),
@@ -405,6 +626,14 @@ class PetLocalCache(private val context: Context) {
       }
     } catch (_: Exception) {
       emptyList()
+    }
+  }
+
+  companion object {
+    fun normalizeSlotId(raw: String?): String = when (raw) {
+      null, "", "local_primary" -> PetSnapshot.PET_SLOT_IDS.first()
+      in PetSnapshot.PET_SLOT_IDS -> raw
+      else -> raw
     }
   }
 }

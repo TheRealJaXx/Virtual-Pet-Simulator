@@ -7,10 +7,12 @@ import com.aistudio.pocketpal.shared.AccessoryItem
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.RoomTheme
 import com.example.data.ActivityLogEntry
 import com.example.data.PetGateway
+import com.example.data.PetLocalCache
 import com.example.data.PetProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -35,16 +37,16 @@ class PetViewModel(
   private val currentUserId: String,
 ) : ViewModel() {
 
-  val petState: StateFlow<UiState<PetProfile?>> = repository.observePet(currentUserId)
-    .map<PetProfile?, UiState<PetProfile?>> { UiState.Success(it) }
+  val petsState: StateFlow<UiState<List<PetProfile>>> = repository.observePets(currentUserId)
+    .map<List<PetProfile>, UiState<List<PetProfile>>> { UiState.Success(it) }
     .catch { error ->
       val firestoreError = generateSequence(error) { it.cause }
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
       if (firestoreError == null && error is CancellationException) throw error
       val rootError = firestoreError ?: error
-      Log.w(TAG, "Error observing pet", rootError)
-      emit(UiState.Error(rootError.message ?: "Unable to load your PocketPal"))
+      Log.w(TAG, "Error observing pets", rootError)
+      emit(UiState.Error(rootError.message ?: "Unable to load your PocketPals"))
     }
     .stateIn(
       scope = viewModelScope,
@@ -80,6 +82,12 @@ class PetViewModel(
       initialValue = null,
     )
 
+  private val _selectedSlotId = MutableStateFlow(PetSnapshot.PET_SLOT_IDS.first())
+  val selectedSlotId: StateFlow<String> = _selectedSlotId.asStateFlow()
+
+  private val _adoptingSlotId = MutableStateFlow<String?>(null)
+  val adoptingSlotId: StateFlow<String?> = _adoptingSlotId.asStateFlow()
+
   private val _isBusy = MutableStateFlow(false)
   val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -95,6 +103,42 @@ class PetViewModel(
   private val _evolvedTo = MutableStateFlow<EvolutionStage?>(null)
   val evolvedTo: StateFlow<EvolutionStage?> = _evolvedTo.asStateFlow()
 
+  private fun currentPets(): List<PetProfile> =
+    (petsState.value as? UiState.Success)?.data.orEmpty()
+
+  fun resolveActivePet(
+    pets: List<PetProfile> = currentPets(),
+    slotId: String = _selectedSlotId.value,
+  ): PetProfile? {
+    val normalized = PetLocalCache.normalizeSlotId(slotId)
+    return pets.firstOrNull { PetLocalCache.normalizeSlotId(it.docId) == normalized }
+      ?: pets.firstOrNull()
+  }
+
+  private fun nextEmptySlot(pets: List<PetProfile>): String? {
+    val occupied = pets.map { PetLocalCache.normalizeSlotId(it.docId) }.toSet()
+    return PetSnapshot.PET_SLOT_IDS.firstOrNull { it !in occupied }
+  }
+
+  fun selectPetSlot(slotId: String) {
+    _adoptingSlotId.value = null
+    _selectedSlotId.value = PetLocalCache.normalizeSlotId(slotId)
+  }
+
+  fun startAdoptingInSlot(slotId: String?) {
+    val pets = currentPets()
+    val target = slotId?.let { PetLocalCache.normalizeSlotId(it) } ?: nextEmptySlot(pets)
+    if (target != null) {
+      _adoptingSlotId.value = target
+    } else {
+      _feedbackMessage.value = "All ${PetSnapshot.MAX_PET_SLOTS} pet slots are full!"
+    }
+  }
+
+  fun cancelAdoption() {
+    _adoptingSlotId.value = null
+  }
+
   fun dismissFeedback() {
     _feedbackMessage.value = null
   }
@@ -105,11 +149,18 @@ class PetViewModel(
 
   fun hatchPet(name: String, species: PetSpecies) {
     if (_isBusy.value) return
+    val pets = currentPets()
+    val targetSlot = _adoptingSlotId.value
+      ?: nextEmptySlot(pets)
+      ?: PetSnapshot.PET_SLOT_IDS.first()
+
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.createInitialPet(currentUserId, name, species)
+      val res = repository.createInitialPet(currentUserId, targetSlot, name, species)
       _isBusy.value = false
-      res.onSuccess {
+      res.onSuccess { assignedSlot ->
+        _adoptingSlotId.value = null
+        _selectedSlotId.value = assignedSlot
         triggerBounce("+60 Coins")
         _feedbackMessage.value = "Take good care of your ${species.displayName} egg!"
       }.onFailure { err ->
@@ -119,7 +170,7 @@ class PetViewModel(
   }
 
   fun completeEggHatch() {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     if (pet.stage != EvolutionStage.EGG.name || _isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
@@ -135,7 +186,7 @@ class PetViewModel(
   }
 
   fun performCare(action: PetCareAction) {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
@@ -153,7 +204,7 @@ class PetViewModel(
   }
 
   fun feedPet(food: FoodItem) {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
@@ -171,7 +222,7 @@ class PetViewModel(
   }
 
   fun recordMiniGameReward(gameName: String, coinsEarned: Int) {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     viewModelScope.launch {
       val res = repository.recordMiniGameReward(currentUserId, pet, gameName, coinsEarned)
       res.onSuccess { evolved ->
@@ -185,7 +236,7 @@ class PetViewModel(
   }
 
   fun grantRewardedAdBonus() {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     viewModelScope.launch {
       val res = repository.grantRewardedAdBonus(currentUserId, pet)
       res.onSuccess {
@@ -198,7 +249,7 @@ class PetViewModel(
   }
 
   fun buyOrEquipAccessory(item: AccessoryItem) {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
@@ -213,7 +264,7 @@ class PetViewModel(
   }
 
   fun buyOrEquipTheme(theme: RoomTheme) {
-    val pet = (petState.value as? UiState.Success)?.data ?: return
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
     viewModelScope.launch {
       _isBusy.value = true
@@ -228,10 +279,12 @@ class PetViewModel(
   }
 
   fun renamePet(newName: String) {
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
+    val slotId = PetLocalCache.normalizeSlotId(pet.docId)
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.renamePet(currentUserId, newName)
+      val res = repository.renamePet(currentUserId, slotId, newName)
       _isBusy.value = false
       res.onSuccess {
         _feedbackMessage.value = "Renamed to ${newName.trim().take(20)}!"
@@ -263,13 +316,22 @@ class PetViewModel(
     pin: String,
     onResult: (String?) -> Unit,
   ) {
+    val pet = resolveActivePet() ?: return
     if (_isBusy.value) return
+    val slotId = PetLocalCache.normalizeSlotId(pet.docId)
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.resetPetWithPin(currentUserId, pin)
+      val res = repository.resetPetWithPin(currentUserId, slotId, pin)
       _isBusy.value = false
       res.onSuccess {
-        _feedbackMessage.value = "Pet reset! Choose your next PocketPal."
+        val remaining = currentPets().filter {
+          PetLocalCache.normalizeSlotId(it.docId) != slotId
+        }
+        _adoptingSlotId.value = null
+        _selectedSlotId.value = remaining.firstOrNull()?.let {
+          PetLocalCache.normalizeSlotId(it.docId)
+        } ?: PetSnapshot.PET_SLOT_IDS.first()
+        _feedbackMessage.value = "${pet.name} reset! Slot is ready for a new PocketPal."
         onResult(null)
       }.onFailure { err ->
         onResult(err.message ?: "Could not reset pet")

@@ -174,7 +174,7 @@ fun AuthScreen(
         )
         FeatureBadge(
           icon = Icons.Filled.Pets,
-          label = "7 Pocket Pets",
+          label = "16 Pocket Pets",
           modifier = Modifier.weight(1f),
         )
         FeatureBadge(

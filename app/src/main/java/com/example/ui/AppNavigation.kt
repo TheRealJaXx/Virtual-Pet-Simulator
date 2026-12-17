@@ -137,7 +137,9 @@ private fun MainShell(
     },
   )
 
-  val petState by petViewModel.petState.collectAsStateWithLifecycle()
+  val petsState by petViewModel.petsState.collectAsStateWithLifecycle()
+  val selectedSlotId by petViewModel.selectedSlotId.collectAsStateWithLifecycle()
+  val adoptingSlotId by petViewModel.adoptingSlotId.collectAsStateWithLifecycle()
   val isBusy by petViewModel.isBusy.collectAsStateWithLifecycle()
   val feedback by petViewModel.feedbackMessage.collectAsStateWithLifecycle()
   val floatingPopup by petViewModel.floatingPopup.collectAsStateWithLifecycle()
@@ -175,17 +177,25 @@ private fun MainShell(
     }
   }
 
-  val activePet = (petState as? UiState.Success)?.data
+  val pets = (petsState as? UiState.Success)?.data.orEmpty()
+  val activePet = petViewModel.resolveActivePet(pets, selectedSlotId)
   val localCache = remember(context) { PetLocalCache(context.applicationContext) }
-  val eggStartMillis by localCache.eggStartMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
+  val eggStartMillisMap by localCache.eggStartMillisMapFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
   val timeOffsetMillis by localCache.timeOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
   val bakedOffsetMillis by localCache.bakedOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
 
-  LaunchedEffect(activePet?.stage, eggStartMillis) {
-    if (activePet?.stage == EvolutionStage.EGG.name && eggStartMillis <= 0L) {
-      localCache.ensureEggStartMillis(localCache.currentVirtualTimeMillis())
+  LaunchedEffect(pets, eggStartMillisMap) {
+    for (p in pets) {
+      val slot = PetLocalCache.normalizeSlotId(p.docId)
+      if (p.stage == EvolutionStage.EGG.name && (eggStartMillisMap[slot] ?: 0L) <= 0L) {
+        localCache.ensureEggStartMillis(slot, localCache.currentVirtualTimeMillis())
+      }
     }
   }
+
+  val activeEggStartMillis = activePet?.let {
+    eggStartMillisMap[PetLocalCache.normalizeSlotId(it.docId)] ?: 0L
+  } ?: 0L
 
   Scaffold(
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -210,16 +220,21 @@ private fun MainShell(
         ) {
           composable(ROUTE_HABITAT) {
             HabitatScreen(
-              petState = petState,
+              petsState = petsState,
+              selectedSlotId = selectedSlotId,
+              adoptingSlotId = adoptingSlotId,
               hasResetPin = hasResetPin,
               actionBounce = actionBounce,
               floatingPopup = floatingPopup,
               evolvedTo = evolvedTo,
-              eggStartMillis = eggStartMillis,
+              eggStartMillis = activeEggStartMillis,
               timeOffsetMillis = timeOffsetMillis,
               bakedOffsetMillis = bakedOffsetMillis,
               isBusy = isBusy,
               isGuestMode = isGuestMode,
+              onSelectPetSlot = petViewModel::selectPetSlot,
+              onStartAdoptSlot = petViewModel::startAdoptingInSlot,
+              onCancelAdopt = petViewModel::cancelAdoption,
               onAdvanceTime = { deltaMillis ->
                 scope.launch { localCache.advanceTimeOffset(deltaMillis) }
               },

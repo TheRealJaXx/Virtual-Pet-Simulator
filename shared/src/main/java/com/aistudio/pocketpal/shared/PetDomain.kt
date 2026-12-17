@@ -14,7 +14,15 @@ enum class PetSpecies(
   TURTLE("Turtle", SpeciesPalette.SAGE_MOSS),
   BIRD("Bird", SpeciesPalette.CREAM_HONEY),
   RABBIT("Rabbit", SpeciesPalette.BERRY_PEACH),
-  ALIEN("Alien", SpeciesPalette.SAGE_MOSS);
+  ALIEN("Alien", SpeciesPalette.SAGE_MOSS),
+  HAMSTER("Hamster", SpeciesPalette.CREAM_HONEY),
+  FERRET("Ferret", SpeciesPalette.CREAM_HONEY),
+  HEDGEHOG("Hedgehog", SpeciesPalette.SAGE_MOSS),
+  DINOSAUR("Dinosaur", SpeciesPalette.SAGE_MOSS),
+  UNICORN("Unicorn", SpeciesPalette.LAVENDER_MIST),
+  PENGUIN("Penguin", SpeciesPalette.LAVENDER_MIST),
+  FOX("Fox", SpeciesPalette.BERRY_PEACH),
+  FROG("Frog", SpeciesPalette.SAGE_MOSS);
 
   companion object {
     fun fromNameOrDefault(raw: String?): PetSpecies =
@@ -415,6 +423,8 @@ data class PetSnapshot(
   }
 
   companion object {
+    const val MAX_PET_SLOTS = 3
+    val PET_SLOT_IDS: List<String> = listOf("primary", "slot_2", "slot_3")
     const val MILLIS_PER_DAY = 86_400_000L
     const val POOP_SICK_DELAY_MILLIS = 20L * 60_000L
     const val LOW_HUNGER_SICK_DELAY_MILLIS = 3L * 3_600_000L
@@ -780,3 +790,91 @@ class DevClockCheatDetector {
     )
   }
 }
+
+enum class MiniGameEngine {
+  CATCHER,
+  TIMING_HOP,
+  SPOT_TAP,
+  MEMORY_MATCH,
+}
+
+data class PetMiniGameSpec(
+  val id: String,
+  val title: String,
+  val tagline: String,
+  val engine: MiniGameEngine,
+  val targetColorHex: Long,
+  val goldColorHex: Long,
+  val hazardColorHex: Long,
+  val speedScale: Float = 1.0f,
+)
+
+object PetMiniGameCatalog {
+  fun gamesFor(species: PetSpecies): List<PetMiniGameSpec> = when (species) {
+    PetSpecies.DOG -> listOf(
+      PetMiniGameSpec("dog_fetch", "Bone Fetch", "Catch biscuits & bones, dodge boots!", MiniGameEngine.CATCHER, 0xFFD99B52, 0xFFF2B705, 0xFF5D4037, 1.0f),
+      PetMiniGameSpec("dog_tricks", "Puppy Tricks", "Match toy & treat pairs in fewest flips!", MiniGameEngine.MEMORY_MATCH, 0xFFD99B52, 0xFFF2B705, 0xFF5D4037, 1.0f),
+    )
+    PetSpecies.CAT -> listOf(
+      PetMiniGameSpec("cat_pounce", "Rooftop Pounce", "Tap or Enter to leap gaps & snag fish!", MiniGameEngine.TIMING_HOP, 0xFFF49D37, 0xFF5CD6FF, 0xFF3E3530, 1.05f),
+      PetMiniGameSpec("cat_yarn", "Yarn Snag", "Catch wool balls & sardines, avoid splashes!", MiniGameEngine.CATCHER, 0xFFF49D37, 0xFFF57CA6, 0xFF2E86EB, 1.05f),
+    )
+    PetSpecies.FISH -> listOf(
+      PetMiniGameSpec("fish_bubbles", "Bubble Pop", "Pop glowing pearls fast, dodge urchins!", MiniGameEngine.SPOT_TAP, 0xFF4FC3F7, 0xFFFFD230, 0xFF49238C, 1.0f),
+      PetMiniGameSpec("fish_reef", "Reef Swim", "Swim over coral spikes & collect shells!", MiniGameEngine.TIMING_HOP, 0xFFFF7A18, 0xFF5CD6FF, 0xFF8C522B, 0.95f),
+    )
+    PetSpecies.MOUSE -> listOf(
+      PetMiniGameSpec("mouse_cheese", "Cheese Scamper", "Snag cheese wedges fast, skip traps!", MiniGameEngine.SPOT_TAP, 0xFFFFD230, 0xFFF29A22, 0xFF6C6985, 1.15f),
+      PetMiniGameSpec("mouse_pantry", "Pantry Pair", "Match secret pantry snacks!", MiniGameEngine.MEMORY_MATCH, 0xFFFFD230, 0xFFF57CA6, 0xFF6C6985, 1.0f),
+    )
+    PetSpecies.TURTLE -> listOf(
+      PetMiniGameSpec("turtle_wave", "Wave Rider", "Hop over sharp coral & ride the tide!", MiniGameEngine.TIMING_HOP, 0xFF6CC24A, 0xFFFFD230, 0xFFE63D2E, 0.85f),
+      PetMiniGameSpec("turtle_tide", "Tidepool Pair", "Match shells, pearls & sea stars!", MiniGameEngine.MEMORY_MATCH, 0xFF48942B, 0xFF5CD6FF, 0xFF8C522B, 1.0f),
+    )
+    PetSpecies.BIRD -> listOf(
+      PetMiniGameSpec("bird_sky", "Sky Swoop", "Flap above branches & catch star seeds!", MiniGameEngine.TIMING_HOP, 0xFFFFD93D, 0xFF5CD6FF, 0xFF8C522B, 1.15f),
+      PetMiniGameSpec("bird_berry", "Berry Swoop", "Catch falling berries, dodge pinecones!", MiniGameEngine.CATCHER, 0xFFE63D2E, 0xFFFFD230, 0xFF8C522B, 1.10f),
+    )
+    PetSpecies.RABBIT -> listOf(
+      PetMiniGameSpec("rabbit_hurdle", "Carrot Hurdle", "Leap garden fences & snatch carrots!", MiniGameEngine.TIMING_HOP, 0xFFF29A22, 0xFFF57CA6, 0xFF48942B, 1.10f),
+      PetMiniGameSpec("rabbit_clover", "Clover Harvest", "Catch fresh veggies, dodge garden stones!", MiniGameEngine.CATCHER, 0xFF78D638, 0xFFF29A22, 0xFF6C6985, 1.0f),
+    )
+    PetSpecies.ALIEN -> listOf(
+      PetMiniGameSpec("alien_zap", "Cosmic Zap", "Tap warp stars fast, avoid black holes!", MiniGameEngine.SPOT_TAP, 0xFF78D638, 0xFF854CE6, 0xFF141424, 1.15f),
+      PetMiniGameSpec("alien_signal", "Star Signal", "Decode matching alien glyph pairs!", MiniGameEngine.MEMORY_MATCH, 0xFF854CE6, 0xFF5CD6FF, 0xFF141424, 1.0f),
+    )
+    PetSpecies.HAMSTER -> listOf(
+      PetMiniGameSpec("hamster_seeds", "Sunflower Catch", "Catch crunchy seeds, dodge hot peppers!", MiniGameEngine.CATCHER, 0xFFF29A22, 0xFFFFD230, 0xFFE63D2E, 1.08f),
+      PetMiniGameSpec("hamster_wheel", "Wheel Sprint", "Hop over wheel hurdles & collect nuts!", MiniGameEngine.TIMING_HOP, 0xFFD18F4E, 0xFFFFD230, 0xFFA82124, 1.15f),
+    )
+    PetSpecies.FERRET -> listOf(
+      PetMiniGameSpec("ferret_burrow", "Burrow Pop", "Tag shiny tunnel treasures fast!", MiniGameEngine.SPOT_TAP, 0xFFD18F4E, 0xFF5CD6FF, 0xFF3E3530, 1.18f),
+      PetMiniGameSpec("ferret_hoard", "Treasure Hoard", "Pair up secret burrow trinkets!", MiniGameEngine.MEMORY_MATCH, 0xFF8C522B, 0xFFFFD230, 0xFF3E3530, 1.0f),
+    )
+    PetSpecies.HEDGEHOG -> listOf(
+      PetMiniGameSpec("hedgehog_beetle", "Beetle Forage", "Tap meadow beetles, skip spiky thistles!", MiniGameEngine.SPOT_TAP, 0xFF78D638, 0xFFFFD230, 0xFFA82124, 1.02f),
+      PetMiniGameSpec("hedgehog_leaf", "Woodland Match", "Match cozy acorns, leaves & mushrooms!", MiniGameEngine.MEMORY_MATCH, 0xFF8C522B, 0xFF78D638, 0xFF3E3530, 1.0f),
+    )
+    PetSpecies.DINOSAUR -> listOf(
+      PetMiniGameSpec("dino_lava", "Lava Leap", "Jump steaming geysers & grab dino leaves!", MiniGameEngine.TIMING_HOP, 0xFF78D638, 0xFFFFD230, 0xFFE63D2E, 1.05f),
+      PetMiniGameSpec("dino_meteor", "Meteor Snack", "Catch golden ferns, dodge hot meteors!", MiniGameEngine.CATCHER, 0xFF48942B, 0xFFFFD230, 0xFFE63D2E, 1.12f),
+    )
+    PetSpecies.UNICORN -> listOf(
+      PetMiniGameSpec("unicorn_rainbow", "Rainbow Dash", "Prance over storm clouds & catch crystals!", MiniGameEngine.TIMING_HOP, 0xFFF57CA6, 0xFF5CD6FF, 0xFF49238C, 1.10f),
+      PetMiniGameSpec("unicorn_prism", "Prism Match", "Match pastel moons & rainbow gems!", MiniGameEngine.MEMORY_MATCH, 0xFFF57CA6, 0xFF5CD6FF, 0xFF49238C, 1.0f),
+    )
+    PetSpecies.PENGUIN -> listOf(
+      PetMiniGameSpec("penguin_slide", "Glacier Slide", "Jump icy cracks & scoop cold fish!", MiniGameEngine.TIMING_HOP, 0xFF5CD6FF, 0xFFF29A22, 0xFF2E86EB, 1.12f),
+      PetMiniGameSpec("penguin_dive", "Fish Dive", "Catch silver sprats, dodge snowballs!", MiniGameEngine.CATCHER, 0xFF2E86EB, 0xFFFFD230, 0xFF6C6985, 1.05f),
+    )
+    PetSpecies.FOX -> listOf(
+      PetMiniGameSpec("fox_pounce", "Snow Pounce", "Tap rustling snow drifts for treats!", MiniGameEngine.SPOT_TAP, 0xFFF29A22, 0xFFFFD230, 0xFF49238C, 1.15f),
+      PetMiniGameSpec("fox_berry", "Berry Dash", "Gather forest berries, avoid prickly burrs!", MiniGameEngine.CATCHER, 0xFFE63D2E, 0xFFFFD230, 0xFF8C522B, 1.10f),
+    )
+    PetSpecies.FROG -> listOf(
+      PetMiniGameSpec("frog_lily", "Lily Pad Leap", "Time mega-hops over rocks for fireflies!", MiniGameEngine.TIMING_HOP, 0xFF78D638, 0xFFFFD230, 0xFF6C6985, 1.06f),
+      PetMiniGameSpec("frog_chorus", "Pond Chorus", "Match singing pond tiles in fewest flips!", MiniGameEngine.MEMORY_MATCH, 0xFF48942B, 0xFFFFD230, 0xFF6C6985, 1.0f),
+    )
+  }
+}
+

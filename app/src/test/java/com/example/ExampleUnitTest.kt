@@ -90,9 +90,13 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun allEightSpeciesAndEggGridsHaveExactDimensionsAndValidTokens() {
-    assertEquals(8, PetSpecies.entries.size)
+  fun allSixteenSpeciesAndEggGridsHaveExactDimensionsAndValidTokens() {
+    assertEquals(16, PetSpecies.entries.size)
     assertTrue(PetSpecies.entries.contains(PetSpecies.ALIEN))
+    assertTrue(PetSpecies.entries.contains(PetSpecies.UNICORN))
+    assertTrue(PetSpecies.entries.contains(PetSpecies.FROG))
+    assertEquals(3, PetSnapshot.MAX_PET_SLOTS)
+    assertEquals(listOf("primary", "slot_2", "slot_3"), PetSnapshot.PET_SLOT_IDS)
     val accessoryIds = listOf(
       "sprout_clip", "tiny_beret", "golden_crown",
       "star_glasses", "cozy_scarf", "retro_headphones",
@@ -132,6 +136,29 @@ class ExampleUnitTest {
     }
     assertEquals(16, PixelSpriteAtlas.randomQuestionGrid.size)
     PixelSpriteAtlas.randomQuestionGrid.forEach { assertEquals(16, it.length) }
+  }
+
+  @Test
+  fun everySpeciesHasTwoDistinctThemedMiniGamesAcrossEngines() {
+    val allEngines = mutableSetOf<com.aistudio.pocketpal.shared.MiniGameEngine>()
+    val allIds = mutableSetOf<String>()
+    for (species in PetSpecies.entries) {
+      val games = com.aistudio.pocketpal.shared.PetMiniGameCatalog.gamesFor(species)
+      assertEquals("$species must have 2 mini-games", 2, games.size)
+      assertNotEquals("$species games should use distinct engines", games[0].engine, games[1].engine)
+      assertNotEquals("$species games should have distinct titles", games[0].title, games[1].title)
+      for (g in games) {
+        assertTrue(g.id.isNotBlank())
+        assertTrue(g.title.isNotBlank())
+        assertTrue(g.tagline.isNotBlank())
+        assertTrue("Duplicate mini-game id ${g.id}", allIds.add(g.id))
+        allEngines.add(g.engine)
+      }
+    }
+    assertEquals(
+      com.aistudio.pocketpal.shared.MiniGameEngine.entries.toSet(),
+      allEngines,
+    )
   }
 
   @Test

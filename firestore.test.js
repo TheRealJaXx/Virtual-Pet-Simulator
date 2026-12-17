@@ -102,8 +102,13 @@ test("Authenticated owner: valid Kotlin pet create, partial update, and query su
 
   await assertSucceeds(petRef.set(validPetPayload(ALICE_UID)));
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("alien_pet").set(
-      validPetPayload(ALICE_UID, { species: "ALIEN" })
+    aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("slot_2").set(
+      validPetPayload(ALICE_UID, { species: "UNICORN", name: "Pip" })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("slot_3").set(
+      validPetPayload(ALICE_UID, { species: "FROG", name: "Pebble" })
     )
   );
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("pet").get());

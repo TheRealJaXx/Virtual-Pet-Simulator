@@ -107,7 +107,14 @@ fun ShopScreen(
               ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Habitat")
               }
-              Text("Cozy Shop", style = MaterialTheme.typography.headlineSmall)
+              Column {
+                Text("Cozy Shop", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                  text = "For ${pet.name}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
             }
             Surface(
               shape = RoundedCornerShape(20.dp),

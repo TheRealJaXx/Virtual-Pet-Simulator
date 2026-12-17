@@ -6,6 +6,7 @@ import com.aistudio.pocketpal.shared.CareActionOutcome
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
@@ -51,33 +52,46 @@ class PetRepository(
     return uid
   }
 
-  override fun observePet(userId: String): Flow<PetProfile?> = flow {
+  private fun slotDocId(raw: String?): String {
+    val candidate = raw.orEmpty().trim()
+    return if (candidate in PetSnapshot.PET_SLOT_IDS) candidate else PET_DOC_ID
+  }
+
+  override fun observePets(userId: String): Flow<List<PetProfile>> = flow {
     requireUserId(userId)
-    val docRef = db.collection("users").document(userId).collection("pet").document(PET_DOC_ID)
+    val colRef = db.collection("users").document(userId).collection("pet")
     emitAll(
-      docRef.snapshots()
+      colRef.snapshots()
         .map { snapshot ->
-          if (!snapshot.exists()) {
-            null
-          } else {
-            val profile = snapshot.toObject(
+          val rawProfiles = snapshot.documents.mapNotNull { doc ->
+            doc.toObject(
               PetProfile::class.java,
               DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )?.let { prof ->
+              if (prof.docId.isBlank()) prof.copy(docId = doc.id) else prof
+            }
+          }
+          val slotOrder = PetSnapshot.PET_SLOT_IDS.withIndex().associate { it.value to it.index }
+          val sorted = rawProfiles
+            .sortedBy { slotOrder[it.docId] ?: Int.MAX_VALUE }
+            .take(PetSnapshot.MAX_PET_SLOTS)
+
+          val virtualNow = localCache.currentVirtualTimeMillis()
+          val bakedOffset = localCache.readBakedOffsetMillis()
+          for (profile in sorted) {
+            val slot = slotDocId(profile.docId)
+            val decayed = StatDecayEngine.applyElapsedDecay(
+              profile.toSnapshot(bakedOffset),
+              virtualNow,
             )
-            if (profile != null) {
-              val virtualNow = localCache.currentVirtualTimeMillis()
-              val bakedOffset = localCache.readBakedOffsetMillis()
-              val decayed = StatDecayEngine.applyElapsedDecay(
-                profile.toSnapshot(bakedOffset),
-                virtualNow,
-              )
-              if (decayed.stage == EvolutionStage.EGG) {
-                localCache.ensureEggStartMillis(virtualNow)
-              }
+            if (decayed.stage == EvolutionStage.EGG) {
+              localCache.ensureEggStartMillis(slot, virtualNow)
+            }
+            if (slot == PET_DOC_ID) {
               localCache.saveSnapshot(decayed)
             }
-            profile
           }
+          sorted
         }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
@@ -86,12 +100,15 @@ class PetRepository(
           if (firestoreError == null && error is CancellationException) throw error
           val exceptionToLog = firestoreError ?: (error as? Exception)
           if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-            handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
+            handleFirestoreError(exceptionToLog, OperationType.LIST, colRef.path)
           }
           throw error
         }
     )
   }
+
+  override fun observePet(userId: String): Flow<PetProfile?> =
+    observePets(userId).map { it.firstOrNull() }
 
   override fun observeActivityLogs(userId: String): Flow<List<ActivityLogEntry>> = flow {
     requireUserId(userId)
@@ -123,17 +140,42 @@ class PetRepository(
 
   override suspend fun createInitialPet(
     userId: String,
+    slotId: String,
     petName: String,
     species: PetSpecies,
-  ): Result<Unit> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+  ): Result<String> {
     return try {
       val uid = requireUserId(userId)
       val cleanName = petName.trim().take(20)
       require(cleanName.isNotEmpty()) { "Please enter a name for your pet." }
 
+      val existingDocs = db.collection("users").document(uid).collection("pet").get().await()
+      val existingSpeciesBySlot = existingDocs.documents.associate { doc ->
+        doc.id to doc.getString("species")
+      }
+      val occupiedSlots = existingSpeciesBySlot.keys
+      val requested = slotDocId(slotId)
+      val targetSlot = if (requested !in occupiedSlots) {
+        requested
+      } else {
+        PetSnapshot.PET_SLOT_IDS.firstOrNull { it !in occupiedSlots }
+          ?: return Result.failure(IllegalStateException("All ${PetSnapshot.MAX_PET_SLOTS} pet slots are full. Reset a slot first!"))
+      }
+
+      val duplicateExists = existingSpeciesBySlot.any { (existingSlot, existingSpecies) ->
+        existingSlot != targetSlot && existingSpecies == species.name
+      }
+      require(!duplicateExists) {
+        "You already have a ${species.displayName}! Pick a different pet."
+      }
+
+      if (occupiedSlots.isEmpty()) {
+        localCache.resetTimeOffset()
+      }
+      val virtualNow = localCache.currentVirtualTimeMillis()
       val nowMillis = System.currentTimeMillis()
       val profile = PetProfile(
+        docId = targetSlot,
         userId = uid,
         name = cleanName,
         species = species.name,
@@ -162,11 +204,11 @@ class PetRepository(
         lastCheckInEpochDay = 0L,
       )
 
-      localCache.resetTimeOffset()
-      localCache.setEggStartMillis(nowMillis)
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      localCache.setEggStartMillis(targetSlot, virtualNow)
+      db.collection("users").document(uid).collection("pet").document(targetSlot)
         .set(profile.toCreateMap())
         .await()
+      localCache.setActiveSlotId(targetSlot)
 
       appendLog(
         userId = uid,
@@ -175,12 +217,14 @@ class PetRepository(
         coinsDelta = 60,
         xpDelta = 0,
       )
-      syncSurfaces(profile.toSnapshot())
-      Result.success(Unit)
+      if (targetSlot == PET_DOC_ID) {
+        syncSurfaces(profile.toSnapshot())
+      }
+      Result.success(targetSlot)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.CREATE, path)
+      handleFirestoreError(e, OperationType.CREATE, "users/$userId/pet/$slotId")
       Result.failure(e)
     }
   }
@@ -189,7 +233,8 @@ class PetRepository(
     userId: String,
     currentPet: PetProfile,
   ): Result<Unit> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val virtualNow = localCache.currentVirtualTimeMillis()
@@ -199,7 +244,7 @@ class PetRepository(
         nowMillis = virtualNow,
       )
       val s = outcome.updated
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(slotId)
         .update(
           mapOf(
             "stage" to s.stage.name,
@@ -222,7 +267,7 @@ class PetRepository(
         .await()
 
       localCache.markBakedOffsetMatchesCurrentTimeOffset()
-      localCache.setEggStartMillis(0L)
+      localCache.setEggStartMillis(slotId, 0L)
       appendLog(
         userId = uid,
         actionType = "HATCH",
@@ -230,7 +275,7 @@ class PetRepository(
         coinsDelta = 0,
         xpDelta = 0,
       )
-      syncSurfaces(s)
+      if (slotId == PET_DOC_ID) syncSurfaces(s)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -245,7 +290,8 @@ class PetRepository(
     currentPet: PetProfile,
     action: PetCareAction,
   ): Result<CareActionOutcome> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val virtualNow = localCache.currentVirtualTimeMillis()
@@ -256,7 +302,7 @@ class PetRepository(
         nowMillis = virtualNow,
       )
       val s = outcome.updated
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(slotId)
         .update(
           mapOf(
             "stage" to s.stage.name,
@@ -297,7 +343,7 @@ class PetRepository(
           xpDelta = 0,
         )
       }
-      syncSurfaces(s)
+      if (slotId == PET_DOC_ID) syncSurfaces(s)
       Result.success(outcome)
     } catch (e: CancellationException) {
       throw e
@@ -312,7 +358,8 @@ class PetRepository(
     currentPet: PetProfile,
     food: FoodItem,
   ): Result<CareActionOutcome> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val virtualNow = localCache.currentVirtualTimeMillis()
@@ -323,7 +370,7 @@ class PetRepository(
         nowMillis = virtualNow,
       )
       val s = outcome.updated
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(slotId)
         .update(
           mapOf(
             "stage" to s.stage.name,
@@ -362,7 +409,7 @@ class PetRepository(
           xpDelta = 0,
         )
       }
-      syncSurfaces(s)
+      if (slotId == PET_DOC_ID) syncSurfaces(s)
       Result.success(outcome)
     } catch (e: CancellationException) {
       throw e
@@ -378,7 +425,8 @@ class PetRepository(
     gameName: String,
     coinsEarned: Int,
   ): Result<EvolutionStage?> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val nowMillis = localCache.currentVirtualTimeMillis()
@@ -390,7 +438,7 @@ class PetRepository(
       val nextStage = EvolutionStage.stageForAge(snap.ageDays(nowMillis), snap.stage)
       val evolvedTo = if (nextStage != snap.stage) nextStage else null
 
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(slotId)
         .update(
           mapOf(
             "stage" to nextStage.name,
@@ -419,14 +467,16 @@ class PetRepository(
           xpDelta = 0,
         )
       }
-      syncSurfaces(
-        snap.copy(
-          stage = nextStage,
-          coins = newCoins,
-          happiness = newHappiness,
-          sleeping = false,
+      if (slotId == PET_DOC_ID) {
+        syncSurfaces(
+          snap.copy(
+            stage = nextStage,
+            coins = newCoins,
+            happiness = newHappiness,
+            sleeping = false,
+          )
         )
-      )
+      }
       Result.success(evolvedTo)
     } catch (e: CancellationException) {
       throw e
@@ -440,7 +490,8 @@ class PetRepository(
     userId: String,
     currentPet: PetProfile,
   ): Result<Unit> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val virtualNow = localCache.currentVirtualTimeMillis()
@@ -450,7 +501,7 @@ class PetRepository(
       val newHunger = (snap.hunger + 12).coerceAtMost(100)
       val newHappiness = (snap.happiness + 12).coerceAtMost(100)
 
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(slotId)
         .update(
           mapOf(
             "coins" to newCoins.toLong(),
@@ -469,7 +520,9 @@ class PetRepository(
         coinsDelta = 25,
         xpDelta = 0,
       )
-      syncSurfaces(snap.copy(coins = newCoins, hunger = newHunger, happiness = newHappiness))
+      if (slotId == PET_DOC_ID) {
+        syncSurfaces(snap.copy(coins = newCoins, hunger = newHunger, happiness = newHappiness))
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -484,7 +537,8 @@ class PetRepository(
     currentPet: PetProfile,
     item: AccessoryItem,
   ): Result<String> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val unlocked = currentPet.unlockedAccessories.toMutableList()
@@ -492,7 +546,7 @@ class PetRepository(
       val isEquipped = currentPet.equippedAccessoryId == item.id
 
       if (isEquipped) {
-        db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        db.collection("users").document(uid).collection("pet").document(slotId)
           .update(
             mapOf(
               "equippedAccessoryId" to "",
@@ -500,7 +554,7 @@ class PetRepository(
             )
           )
           .await()
-        syncSurfaces(currentPet.toSnapshot().copy(equippedAccessoryId = ""))
+        if (slotId == PET_DOC_ID) syncSurfaces(currentPet.toSnapshot().copy(equippedAccessoryId = ""))
         return Result.success("Removed ${item.name}")
       }
 
@@ -513,7 +567,7 @@ class PetRepository(
         }
         unlocked.add(item.id)
         val newCoins = currentPet.coins - item.priceCoins
-        db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        db.collection("users").document(uid).collection("pet").document(slotId)
           .update(
             mapOf(
               "coins" to newCoins,
@@ -530,12 +584,14 @@ class PetRepository(
           coinsDelta = -item.priceCoins,
           xpDelta = 0,
         )
-        syncSurfaces(
-          currentPet.toSnapshot().copy(coins = newCoins.toInt(), equippedAccessoryId = item.id)
-        )
+        if (slotId == PET_DOC_ID) {
+          syncSurfaces(
+            currentPet.toSnapshot().copy(coins = newCoins.toInt(), equippedAccessoryId = item.id)
+          )
+        }
         return Result.success("Unlocked & equipped ${item.name}!")
       } else {
-        db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        db.collection("users").document(uid).collection("pet").document(slotId)
           .update(
             mapOf(
               "equippedAccessoryId" to item.id,
@@ -543,7 +599,7 @@ class PetRepository(
             )
           )
           .await()
-        syncSurfaces(currentPet.toSnapshot().copy(equippedAccessoryId = item.id))
+        if (slotId == PET_DOC_ID) syncSurfaces(currentPet.toSnapshot().copy(equippedAccessoryId = item.id))
         return Result.success("Equipped ${item.name}!")
       }
     } catch (e: CancellationException) {
@@ -559,7 +615,8 @@ class PetRepository(
     currentPet: PetProfile,
     theme: RoomTheme,
   ): Result<String> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
     return try {
       val uid = requireUserId(userId)
       val unlocked = currentPet.unlockedThemes.toMutableList()
@@ -571,7 +628,7 @@ class PetRepository(
         }
         unlocked.add(theme.id)
         val newCoins = currentPet.coins - theme.priceCoins
-        db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        db.collection("users").document(uid).collection("pet").document(slotId)
           .update(
             mapOf(
               "coins" to newCoins,
@@ -588,12 +645,14 @@ class PetRepository(
           coinsDelta = -theme.priceCoins,
           xpDelta = 0,
         )
-        syncSurfaces(
-          currentPet.toSnapshot().copy(coins = newCoins.toInt(), equippedThemeId = theme.id)
-        )
+        if (slotId == PET_DOC_ID) {
+          syncSurfaces(
+            currentPet.toSnapshot().copy(coins = newCoins.toInt(), equippedThemeId = theme.id)
+          )
+        }
         return Result.success("Applied ${theme.name}!")
       } else {
-        db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+        db.collection("users").document(uid).collection("pet").document(slotId)
           .update(
             mapOf(
               "equippedThemeId" to theme.id,
@@ -601,7 +660,7 @@ class PetRepository(
             )
           )
           .await()
-        syncSurfaces(currentPet.toSnapshot().copy(equippedThemeId = theme.id))
+        if (slotId == PET_DOC_ID) syncSurfaces(currentPet.toSnapshot().copy(equippedThemeId = theme.id))
         return Result.success("Switched to ${theme.name}!")
       }
     } catch (e: CancellationException) {
@@ -614,14 +673,16 @@ class PetRepository(
 
   override suspend fun renamePet(
     userId: String,
+    slotId: String,
     newName: String,
   ): Result<Unit> {
-    val path = "users/$userId/pet/$PET_DOC_ID"
+    val cleanSlot = slotDocId(slotId)
+    val path = "users/$userId/pet/$cleanSlot"
     return try {
       val uid = requireUserId(userId)
       val clean = newName.trim().take(20)
       require(clean.isNotEmpty()) { "Name cannot be empty." }
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(cleanSlot)
         .update(
           mapOf(
             "name" to clean,
@@ -629,8 +690,10 @@ class PetRepository(
           )
         )
         .await()
-      localCache.readSnapshotOrNull()?.let { snap ->
-        syncSurfaces(snap.copy(name = clean))
+      if (cleanSlot == PET_DOC_ID) {
+        localCache.readSnapshotOrNull()?.let { snap ->
+          syncSurfaces(snap.copy(name = clean))
+        }
       }
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -696,10 +759,12 @@ class PetRepository(
 
   override suspend fun resetPetWithPin(
     userId: String,
+    slotId: String,
     pin: String,
   ): Result<Unit> {
+    val cleanSlot = slotDocId(slotId)
     val securityPath = "users/$userId/settings/$SECURITY_DOC_ID"
-    val petPath = "users/$userId/pet/$PET_DOC_ID"
+    val petPath = "users/$userId/pet/$cleanSlot"
     return try {
       val uid = requireUserId(userId)
       val securityDoc = db.collection("users").document(uid)
@@ -714,11 +779,10 @@ class PetRepository(
       if (!ResetPinCrypto.verifyPin(pin, salt, hash)) {
         return Result.failure(IllegalArgumentException("Incorrect PIN. Your pet was not reset."))
       }
-      db.collection("users").document(uid).collection("pet").document(PET_DOC_ID)
+      db.collection("users").document(uid).collection("pet").document(cleanSlot)
         .delete()
         .await()
-      localCache.clearSnapshot()
-      localCache.setEggStartMillis(0L)
+      localCache.setEggStartMillis(cleanSlot, 0L)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -754,7 +818,7 @@ class PetRepository(
     }
   }
 
-  private suspend fun syncSurfaces(snapshot: com.aistudio.pocketpal.shared.PetSnapshot) {
+  private suspend fun syncSurfaces(snapshot: PetSnapshot) {
     localCache.saveSnapshot(snapshot)
   }
 

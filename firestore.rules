@@ -35,7 +35,10 @@ service cloud.firestore {
     }
 
     function isValidSpecies(species) {
-      return species in ['DOG', 'CAT', 'FISH', 'MOUSE', 'TURTLE', 'BIRD', 'RABBIT', 'ALIEN'];
+      return species in [
+        'DOG', 'CAT', 'FISH', 'MOUSE', 'TURTLE', 'BIRD', 'RABBIT', 'ALIEN',
+        'HAMSTER', 'FERRET', 'HEDGEHOG', 'DINOSAUR', 'UNICORN', 'PENGUIN', 'FOX', 'FROG'
+      ];
     }
 
     function isValidStage(stage) {

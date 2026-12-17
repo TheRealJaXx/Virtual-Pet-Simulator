@@ -53,4 +53,192 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
-private tailrec fun Context?.findActivity():
+private tailrec fun Context?.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+
+fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+  trySend(currentUser)
+  val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+    trySend(firebaseAuth.currentUser)
+  }
+  addAuthStateListener(listener)
+  awaitClose { removeAuthStateListener(listener) }
+}
+
+fun attemptAutoSignIn(
+  context: Context,
+  credentialManager: CredentialManager,
+  onAuthSuccess: () -> Unit,
+  onUnauthenticated: () -> Unit,
+  scope: CoroutineScope,
+) {
+  if (Firebase.auth.currentUser != null) {
+    onAuthSuccess()
+    return
+  }
+  val activity = context.findActivity() ?: run {
+    onUnauthenticated()
+    return
+  }
+  val clientId = try {
+    context.getString(R.string.default_web_client_id)
+  } catch (_: Exception) {
+    onUnauthenticated()
+    return
+  }
+  val googleIdOption = GetGoogleIdOption.Builder()
+    .setFilterByAuthorizedAccounts(true)
+    .setServerClientId(clientId)
+    .setAutoSelectEnabled(true)
+    .build()
+  val request = GetCredentialRequest.Builder()
+    .addCredentialOption(googleIdOption)
+    .build()
+
+  scope.launch {
+    try {
+      val result = credentialManager.getCredential(activity, request)
+      val cred = result.credential
+      if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        onAuthSuccess()
+      } else {
+        onUnauthenticated()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: NoCredentialException) {
+      onUnauthenticated()
+    } catch (_: Exception) {
+      onUnauthenticated()
+    }
+  }
+}
+
+@Composable
+fun GoogleSignInButton(
+  onAuthSuccess: () -> Unit,
+  onAuthError: (String) -> Unit,
+  onAuthCancelled: () -> Unit = {},
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  var isLoading by remember { mutableStateOf(false) }
+
+  Button(
+    onClick = {
+      isLoading = true
+      onGoogleSignInClicked(
+        context = context,
+        credentialManager = credentialManager,
+        onAuthSuccess = {
+          isLoading = false
+          onAuthSuccess()
+        },
+        onAuthError = { msg ->
+          isLoading = false
+          onAuthError(msg)
+        },
+        scope = scope,
+        onAuthCancelled = {
+          isLoading = false
+          onAuthCancelled()
+        },
+      )
+    },
+    enabled = !isLoading,
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(50.dp)
+      .testTag("google_sign_in_button"),
+  ) {
+    if (isLoading) {
+      CircularProgressIndicator(
+        modifier = Modifier.size(22.dp),
+        color = MaterialTheme.colorScheme.onPrimary,
+        strokeWidth = 2.dp,
+      )
+    } else {
+      Icon(
+        imageVector = Icons.Filled.AccountCircle,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+      )
+      Spacer(Modifier.width(8.dp))
+      Text(text = stringResource(R.string.sign_in_google_cta))
+    }
+  }
+}
+
+fun onGoogleSignInClicked(
+  context: Context,
+  credentialManager: CredentialManager,
+  onAuthSuccess: () -> Unit,
+  onAuthError: (String) -> Unit,
+  scope: CoroutineScope,
+  onAuthCancelled: () -> Unit = {},
+) {
+  val activity = context.findActivity() ?: run {
+    onAuthError("Unable to launch Google Sign-In without an Activity context")
+    return
+  }
+  val clientId = try {
+    context.getString(R.string.default_web_client_id)
+  } catch (_: Exception) {
+    onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    return
+  }
+  val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+  val request = GetCredentialRequest.Builder()
+    .addCredentialOption(signInOption)
+    .build()
+
+  scope.launch {
+    try {
+      val result = credentialManager.getCredential(activity, request)
+      val cred = result.credential
+      if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        onAuthSuccess()
+      } else {
+        onAuthError("Unexpected credential type received")
+      }
+    } catch (e: GetCredentialCancellationException) {
+      Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+      onAuthCancelled()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: NoCredentialException) {
+      Log.w("Auth", "No Google credentials available on device: ${e.message}", e)
+      onAuthError("No Google account found on this device. You can also use Test Mode below.")
+    } catch (e: Exception) {
+      Log.e("Auth", "Google Sign-In failed", e)
+      onAuthError(e.localizedMessage ?: "Google Sign-In failed")
+    }
+  }
+}
+
+fun signOut(
+  credentialManager: CredentialManager,
+  scope: CoroutineScope,
+  onSignOutComplete: () -> Unit = {},
+) {
+  scope.launch {
+    withContext(NonCancellable) {
+      try {
+        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+      } catch (e: Exception) {
+        Log.w("Auth", "Failed to clear credential state: ${e.message}")
+      } finally {
+        Firebase.auth.signOut()
+        onSignOutComplete()
+      }
+    }
+  }
+}

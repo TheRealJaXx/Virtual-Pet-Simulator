@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import com.example.data.PetLocalCache
 import com.example.data.PetRepository
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -47,12 +49,25 @@ const val ROUTE_HABITAT = "habitat"
 const val ROUTE_SHOP = "shop"
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+fun AppNavigation(auth: FirebaseAuth? = null) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val localCache = remember(context) { PetLocalCache(context.applicationContext) }
   val guestTestMode by localCache.guestTestModeFlow.collectAsStateWithLifecycle(initialValue = false)
-  val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+  val effectiveAuth = remember(auth, context) {
+    auth ?: runCatching {
+      if (FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null) {
+        Firebase.auth
+      } else {
+        null
+      }
+    }.getOrNull()
+  }
+  val currentUser by if (effectiveAuth != null) {
+    effectiveAuth.authStateFlow().collectAsStateWithLifecycle(initialValue = effectiveAuth.currentUser)
+  } else {
+    remember { mutableStateOf(null) }
+  }
 
   MyApplicationTheme(darkTheme = isSystemInDarkTheme()) {
     val user = currentUser

@@ -39,6 +39,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -59,6 +60,16 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
   else -> null
 }
 
+private fun isFirebaseReady(context: Context): Boolean = runCatching {
+  FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+}.getOrDefault(false)
+
+private fun resolveWebClientId(context: Context): String? {
+  val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+  if (resId == 0) return null
+  return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
   trySend(currentUser)
   val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -75,7 +86,11 @@ fun attemptAutoSignIn(
   onUnauthenticated: () -> Unit,
   scope: CoroutineScope,
 ) {
-  if (Firebase.auth.currentUser != null) {
+  if (!isFirebaseReady(context)) {
+    onUnauthenticated()
+    return
+  }
+  if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
     onAuthSuccess()
     return
   }
@@ -83,9 +98,7 @@ fun attemptAutoSignIn(
     onUnauthenticated()
     return
   }
-  val clientId = try {
-    context.getString(R.string.default_web_client_id)
-  } catch (_: Exception) {
+  val clientId = resolveWebClientId(context) ?: run {
     onUnauthenticated()
     return
   }
@@ -187,10 +200,12 @@ fun onGoogleSignInClicked(
     onAuthError("Unable to launch Google Sign-In without an Activity context")
     return
   }
-  val clientId = try {
-    context.getString(R.string.default_web_client_id)
-  } catch (_: Exception) {
-    onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+  if (!isFirebaseReady(context)) {
+    onAuthError("Google Sign-In is unavailable in this standalone APK build. Tap Continue Without Sign-In below.")
+    return
+  }
+  val clientId = resolveWebClientId(context) ?: run {
+    onAuthError("Google Sign-In is unavailable in this standalone APK build. Tap Continue Without Sign-In below.")
     return
   }
   val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -236,7 +251,7 @@ fun signOut(
       } catch (e: Exception) {
         Log.w("Auth", "Failed to clear credential state: ${e.message}")
       } finally {
-        Firebase.auth.signOut()
+        runCatching { Firebase.auth.signOut() }
         onSignOutComplete()
       }
     }

@@ -1523,6 +1523,7 @@ class PetRepository(
 
   private suspend fun syncSurfaces(snapshot: PetSnapshot) {
     localCache.saveSnapshot(snapshot)
+    com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(appContext)
   }
 
   companion object {

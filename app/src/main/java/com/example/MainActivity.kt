@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
           )
         }
       }
+      com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(appCtx)
     }
   }
 }

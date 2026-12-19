@@ -456,7 +456,17 @@ private fun MainShell(
               bakedOffsetMillis = bakedOffsetMillis,
               isBusy = isBusy,
               isGuestMode = isGuestMode,
-              onSelectPetSlot = petViewModel::selectPetSlot,
+              onSelectPetSlot = { slotId ->
+                petViewModel.selectPetSlot(slotId)
+                val targetPet = pets.firstOrNull { PetLocalCache.normalizeSlotId(it.docId) == PetLocalCache.normalizeSlotId(slotId) }
+                scope.launch {
+                  localCache.setActiveSlotId(slotId)
+                  if (targetPet != null) {
+                    localCache.saveSnapshot(targetPet.toSnapshot(bakedOffsetMillis))
+                  }
+                  com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(context)
+                }
+              },
               onStartAdoptSlot = petViewModel::startAdoptingInSlot,
               onCancelAdopt = petViewModel::cancelAdoption,
               onToggleNotifications = onToggleNotifications,
@@ -465,10 +475,16 @@ private fun MainShell(
               onHireSitter = onHireSitter,
               onShowMessage = petViewModel::showMessage,
               onAdvanceTime = { deltaMillis ->
-                scope.launch { localCache.advanceTimeOffset(deltaMillis) }
+                scope.launch {
+                  localCache.advanceTimeOffset(deltaMillis)
+                  com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(context)
+                }
               },
               onResetTimeOffset = {
-                scope.launch { localCache.resetTimeOffset() }
+                scope.launch {
+                  localCache.resetTimeOffset()
+                  com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(context)
+                }
               },
               onSetSickForTesting = petViewModel::setPetSickForTesting,
               onTriggerTestRequest = onTriggerTestRequest,

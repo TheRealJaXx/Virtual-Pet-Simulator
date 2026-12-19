@@ -11,4 +11,6 @@
     <string name="local_mode_sign_in_cta">Sign In</string>
     <string name="notification_channel_name">PocketPal Care Alerts</string>
     <string name="notification_channel_desc">Reminders when your pet is hungry, messy, sick, or ready to hatch.</string>
+    <string name="widget_name">PocketPal Console</string>
+    <string name="widget_description">Monochrome PocketPal handheld console with Food, Medicine, Cleanup, and Light controls.</string>
 </resources>

@@ -928,5 +928,32 @@ class ExampleUnitTest {
     assertEquals(0, cur.sickDosesRemaining)
     assertEquals(100, cur.health)
   }
+
+  @Test
+  fun widgetMenuHasExactlyFourOptionsAndWrapsCleanly() {
+    val options = com.example.widget.WidgetMenuOption.entries
+    assertEquals(
+      listOf(
+        com.example.widget.WidgetMenuOption.FOOD,
+        com.example.widget.WidgetMenuOption.MEDICINE,
+        com.example.widget.WidgetMenuOption.CLEANUP,
+        com.example.widget.WidgetMenuOption.LIGHT,
+      ),
+      options,
+    )
+    assertEquals(1, com.example.widget.WidgetMenuOption.nextIndex(0))
+    assertEquals(0, com.example.widget.WidgetMenuOption.nextIndex(3))
+    assertEquals(3, com.example.widget.WidgetMenuOption.previousIndex(0))
+    assertEquals(2, com.example.widget.WidgetMenuOption.previousIndex(3))
+    assertEquals(
+      com.example.widget.WidgetMenuOption.FOOD,
+      com.example.widget.WidgetMenuOption.fromIndex(-4),
+    )
+    assertEquals(
+      com.example.widget.WidgetMenuOption.LIGHT,
+      com.example.widget.WidgetMenuOption.fromIndex(7),
+    )
+  }
 }
+
 

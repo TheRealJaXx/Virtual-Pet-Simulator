@@ -635,6 +635,33 @@ class PetLocalCache(private val context: Context) {
       ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
   }
 
+  suspend fun readActiveSnapshotWithSlot(): Pair<String, PetSnapshot>? {
+    val prefs = context.petCacheStore.data.first()
+    val activeSlot = normalizeSlotId(prefs[Keys.ACTIVE_SLOT_ID])
+    val ordered = prefs.toOrderedProfiles()
+    if (ordered.isNotEmpty()) {
+      val chosen = ordered.firstOrNull { normalizeSlotId(it.docId) == activeSlot } ?: ordered.first()
+      val chosenSlot = normalizeSlotId(chosen.docId)
+      val decay = readUnconsumedDecay(chosenSlot)
+      return chosenSlot to chosen.toSnapshot().copy(
+        unconsumedHungerMs = decay.hungerMs,
+        unconsumedHygieneMs = decay.hygieneMs,
+        unconsumedHappinessMs = decay.happinessMs,
+        unconsumedEnergyMs = decay.energyMs,
+      )
+    }
+    if (prefs[Keys.HAS_PET] == true) {
+      val decay = readUnconsumedDecay(activeSlot)
+      return activeSlot to prefs.toLegacySnapshot().copy(
+        unconsumedHungerMs = decay.hungerMs,
+        unconsumedHygieneMs = decay.hygieneMs,
+        unconsumedHappinessMs = decay.happinessMs,
+        unconsumedEnergyMs = decay.energyMs,
+      )
+    }
+    return null
+  }
+
   fun observeSnapshot(): Flow<PetSnapshot?> = context.petCacheStore.data.map { prefs ->
     prefs.toOrderedProfiles().firstOrNull()?.toSnapshot()
       ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null

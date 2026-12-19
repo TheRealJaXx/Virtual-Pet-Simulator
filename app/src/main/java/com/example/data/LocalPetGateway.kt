@@ -1003,5 +1003,6 @@ class LocalPetGateway(
 
   private suspend fun saveAndSync(profile: PetProfile) {
     localCache.saveLocalProfile(profile)
+    com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(appContext)
   }
 }

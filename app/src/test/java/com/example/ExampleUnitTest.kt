@@ -293,4 +293,36 @@ class ExampleUnitTest {
     assertFalse(detector.onInput(com.aistudio.pocketpal.shared.CheatInput.BTN_BACK))
     assertEquals(0, detector.currentProgress)
   }
+
+  @Test
+  fun sickEffectGridsAndTintAreValid() {
+    val waveGrids = listOf(PixelSpriteAtlas.sickWavesFrame0, PixelSpriteAtlas.sickWavesFrame1)
+    for (grid in waveGrids) {
+      assertEquals(12, grid.size)
+      grid.forEach { row ->
+        assertEquals(12, row.length)
+        row.forEach { ch ->
+          if (ch != '.') assertNotNull("Unknown wave pixel '$ch'", PixelSpriteAtlas.resolveSickEffectArgb(ch))
+        }
+      }
+    }
+    assertNotEquals(waveGrids[0], waveGrids[1])
+
+    val thermGrids = listOf(PixelSpriteAtlas.sickThermometerFrame0, PixelSpriteAtlas.sickThermometerFrame1)
+    for (grid in thermGrids) {
+      assertEquals(16, grid.size)
+      grid.forEach { row ->
+        assertEquals(12, row.length)
+        row.forEach { ch ->
+          if (ch != '.') assertNotNull("Unknown thermometer pixel '$ch'", PixelSpriteAtlas.resolveSickEffectArgb(ch))
+        }
+      }
+    }
+    assertNotEquals(thermGrids[0], thermGrids[1])
+
+    val outline = 0xFF141424L
+    assertEquals(outline, PixelSpriteAtlas.applySickTint(outline, 'O'))
+    val body = 0xFFF49D37L
+    assertNotEquals("Body color should tint subtly when sick", body, PixelSpriteAtlas.applySickTint(body, 'B'))
+  }
 }

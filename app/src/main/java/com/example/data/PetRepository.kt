@@ -704,6 +704,38 @@ class PetRepository(
     }
   }
 
+  override suspend fun setPetSickForTesting(
+    userId: String,
+    currentPet: PetProfile,
+    sick: Boolean,
+  ): Result<Unit> {
+    val slotId = slotDocId(currentPet.docId)
+    val path = "users/$userId/pet/$slotId"
+    return try {
+      val uid = requireUserId(userId)
+      val nextHealth = if (sick) minOf(currentPet.health, 45L).coerceAtLeast(0L) else 100L
+      db.collection("users").document(uid).collection("pet").document(slotId)
+        .update(
+          mapOf(
+            "sick" to sick,
+            "health" to nextHealth,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      if (slotId == PET_DOC_ID) {
+        val bakedOffset = localCache.readBakedOffsetMillis()
+        syncSurfaces(currentPet.toSnapshot(bakedOffset).copy(sick = sick, health = nextHealth.toInt()))
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, path)
+      Result.failure(e)
+    }
+  }
+
   override fun observeHasResetPin(userId: String): Flow<Boolean> = flow {
     requireUserId(userId)
     val docRef = db.collection("users").document(userId).collection("settings").document(SECURITY_DOC_ID)

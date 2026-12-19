@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Pixel grid legend (16x16 for Egg/Activity circles, 24x24 for Baby/Teen/Adult species):
@@ -549,6 +550,118 @@ object PixelSpriteAtlas {
   }
 
   /**
+   * Gently desaturates and cools non-outline pixels so sick pets look tired/feverish
+   * while remaining clearly recognizable across all 16 species.
+   */
+  fun applySickTint(argb: Long, pixelChar: Char): Long {
+    if (pixelChar == 'O' || pixelChar == 'E') return argb
+    val a = (argb ushr 24) and 0xFFL
+    val r = ((argb ushr 16) and 0xFFL).toInt()
+    val g = ((argb ushr 8) and 0xFFL).toInt()
+    val b = (argb and 0xFFL).toInt()
+    if (pixelChar == 'I') {
+      // Slightly dimmed cool eye shine for droopy/tired look
+      return (a shl 24) or (0xD2L shl 16) or (0xD4L shl 8) or 0xE6L
+    }
+    // Slight desaturation + subtle cool pale-lavender/green fever wash
+    val lum = (0.299f * r + 0.587f * g + 0.114f * b)
+    val desatR = r + (lum - r) * 0.24f
+    val desatG = g + (lum - g) * 0.24f
+    val desatB = b + (lum - b) * 0.24f
+    val washR = (desatR * 0.86f + 196f * 0.14f).roundToInt().coerceIn(0, 255)
+    val washG = (desatG * 0.86f + 210f * 0.14f).roundToInt().coerceIn(0, 255)
+    val washB = (desatB * 0.86f + 202f * 0.14f).roundToInt().coerceIn(0, 255)
+    return (a shl 24) or (washR.toLong() shl 16) or (washG.toLong() shl 8) or washB.toLong()
+  }
+
+  /**
+   * 12x12 pixel wavy purple sick/fever lines (2 animated frames).
+   */
+  val sickWavesFrame0 = listOf(
+    "...P...P....",
+    "..PP...PP...",
+    ".pP...pP....",
+    ".pP...pP....",
+    "..pP...pP...",
+    "...pP...pP..",
+    "...pP...pP..",
+    "..pP...pP...",
+    ".pP...pP....",
+    ".pP...pP....",
+    "..p....p....",
+    "............",
+  )
+
+  val sickWavesFrame1 = listOf(
+    "............",
+    "..P....P....",
+    "..pP...pP...",
+    "...pP...pP..",
+    "...pP...pP..",
+    "..pP...pP...",
+    ".pP...pP....",
+    ".pP...pP....",
+    "..pP...pP...",
+    "...pP...pP..",
+    "...p....p...",
+    "............",
+  )
+
+  /**
+   * 12x16 pixel fever thermometer with pulsing red alert ticks on the left.
+   */
+  val sickThermometerFrame0 = listOf(
+    "......OOOO..",
+    ".....OWWWWO.",
+    ".....OWPPWO.",
+    ".RR..OWPPWO.",
+    "..RR.OWWSWO.",
+    ".....OWRRWO.",
+    ".RR..OWRLWO.",
+    "RR...OWRRWO.",
+    ".....OWRRWO.",
+    "....OWWRLWWO",
+    "....OWRRRRWO",
+    "....OWRLRRWO",
+    "....OORrRrOO",
+    ".....OORrOO.",
+    "......OOOO..",
+    "............",
+  )
+
+  val sickThermometerFrame1 = listOf(
+    "......OOOO..",
+    ".....OWWWWO.",
+    "..RR.OWPPWO.",
+    "...R.OWPPWO.",
+    ".....OWRLWO.",
+    ".....OWRRWO.",
+    "..RR.OWRLWO.",
+    ".RR..OWRRWO.",
+    ".....OWRRWO.",
+    "....OWWRLWWO",
+    "....OWRRRRWO",
+    "....OWRLRRWO",
+    "....OORrRrOO",
+    ".....OORrOO.",
+    "......OOOO..",
+    "............",
+  )
+
+  fun resolveSickEffectArgb(ch: Char): Long? = when (ch) {
+    '.' -> null
+    'O' -> 0xFF141424
+    'W' -> 0xFFFFFDF9
+    'S' -> 0xFFD8DCE8
+    'P' -> 0xFF6B5698
+    'p' -> 0xFF53407B
+    'R' -> 0xFFE63D2E
+    'r' -> 0xFFB82320
+    'L' -> 0xFFFF8B78
+    else -> null
+  }
+
+  /**
    * 12x12 pixel art grids for food items & activity props.
    */
   fun foodOrPropGrid(propId: String): List<String> = when (propId) {
@@ -789,13 +902,18 @@ fun PixelPetSprite(
   val accessoryColor = AccessoryCatalog.findById(snapshot.equippedAccessoryId)?.previewColorHex
     ?: 0xFFE06D53
 
+  val isSickVisual = snapshot.sick && snapshot.stage != EvolutionStage.EGG
+
   Canvas(modifier = modifier) {
     val rows = grid.size
     val cols = grid.firstOrNull()?.length ?: 16
-    val cell = (size.minDimension / cols).coerceAtLeast(1f)
-    val startX = (size.width - cell * cols) / 2f
-    val yHopOffset = if (actionBounce) -cell * 0.8f else 0f
-    val startY = (size.height - cell * rows) / 2f + yHopOffset
+    val baseCell = (size.minDimension / cols).coerceAtLeast(1f)
+    // Slightly slumped/flattened posture when sick so the pet looks weak & tired.
+    val cellX = if (isSickVisual) baseCell * 1.03f else baseCell
+    val cellY = if (isSickVisual) baseCell * 0.90f else baseCell
+    val startX = (size.width - cellX * cols) / 2f
+    val yHopOffset = if (actionBounce && !isSickVisual) -baseCell * 0.8f else 0f
+    val startY = (size.height - cellY * rows) + yHopOffset
 
     for (r in 0 until rows) {
       val rowStr = grid[r]
@@ -805,13 +923,57 @@ fun PixelPetSprite(
         val baseCh = rowStr[srcCol]
         val overCh = overStr?.getOrNull(srcCol) ?: '.'
         val chosenCh = if (overCh != '.') overCh else baseCh
-        val argb = PixelSpriteAtlas.resolvePixelArgb(
+        val rawArgb = PixelSpriteAtlas.resolvePixelArgb(
           ch = chosenCh,
           palette = snapshot.speciesPalette,
           sleeping = snapshot.sleeping,
           accessoryColor = accessoryColor,
           species = snapshot.species,
         )
+        if (rawArgb != null) {
+          val finalArgb = if (isSickVisual) {
+            PixelSpriteAtlas.applySickTint(rawArgb, chosenCh)
+          } else {
+            rawArgb
+          }
+          drawRect(
+            color = Color(finalArgb),
+            topLeft = Offset(startX + c * cellX, startY + r * cellY),
+            size = Size(cellX + 0.5f, cellY + 0.5f),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Animated purple wavy sick/fever lines shown upper-left of a sick pet.
+ */
+@Composable
+fun PixelSickWavyLines(
+  modifier: Modifier = Modifier,
+  frameDurationMillis: Int = 520,
+) {
+  var frame by remember { mutableIntStateOf(0) }
+  LaunchedEffect(frameDurationMillis) {
+    val halfMs = (frameDurationMillis / 2L).coerceAtLeast(180L)
+    while (true) {
+      delay(halfMs)
+      frame = 1 - frame
+    }
+  }
+  val grid = if (frame == 0) PixelSpriteAtlas.sickWavesFrame0 else PixelSpriteAtlas.sickWavesFrame1
+  Canvas(modifier = modifier) {
+    val rows = grid.size
+    val cols = grid.firstOrNull()?.length ?: 12
+    val cell = (size.minDimension / maxOf(rows, cols)).coerceAtLeast(1f)
+    val startX = (size.width - cell * cols) / 2f
+    val startY = (size.height - cell * rows) / 2f
+    for (r in 0 until rows) {
+      val rowStr = grid[r]
+      for (c in 0 until cols) {
+        val argb = PixelSpriteAtlas.resolveSickEffectArgb(rowStr[c])
         if (argb != null) {
           drawRect(
             color = Color(argb),
@@ -821,6 +983,75 @@ fun PixelPetSprite(
         }
       }
     }
+  }
+}
+
+/**
+ * Animated pixel-art fever thermometer with pulsing red alert ticks shown upper-right of a sick pet.
+ */
+@Composable
+fun PixelSickThermometer(
+  modifier: Modifier = Modifier,
+  frameDurationMillis: Int = 620,
+) {
+  var frame by remember { mutableIntStateOf(0) }
+  LaunchedEffect(frameDurationMillis) {
+    val halfMs = (frameDurationMillis / 2L).coerceAtLeast(220L)
+    while (true) {
+      delay(halfMs)
+      frame = 1 - frame
+    }
+  }
+  val grid = if (frame == 0) PixelSpriteAtlas.sickThermometerFrame0 else PixelSpriteAtlas.sickThermometerFrame1
+  Canvas(modifier = modifier) {
+    val rows = grid.size
+    val cols = grid.firstOrNull()?.length ?: 12
+    val cell = (size.minDimension / rows).coerceAtLeast(1f)
+    val startX = (size.width - cell * cols) / 2f
+    val startY = (size.height - cell * rows) / 2f
+    for (r in 0 until rows) {
+      val rowStr = grid[r]
+      for (c in 0 until cols) {
+        val argb = PixelSpriteAtlas.resolveSickEffectArgb(rowStr[c])
+        if (argb != null) {
+          drawRect(
+            color = Color(argb),
+            topLeft = Offset(startX + c * cell, startY + r * cell),
+            size = Size(cell + 0.5f, cell + 0.5f),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Flat pixel-stepped muted teal-green ground shadow under a sick pet.
+ */
+@Composable
+fun PixelSickGroundShadow(
+  modifier: Modifier = Modifier,
+) {
+  Canvas(modifier = modifier) {
+    val shadowColor = Color(0xFF42A885).copy(alpha = 0.58f)
+    val edgeColor = Color(0xFF42A885).copy(alpha = 0.36f)
+    val h = size.height
+    val w = size.width
+    drawRect(
+      color = edgeColor,
+      topLeft = Offset(w * 0.14f, h * 0.0f),
+      size = Size(w * 0.72f, h * 0.35f),
+    )
+    drawRect(
+      color = shadowColor,
+      topLeft = Offset(w * 0.04f, h * 0.30f),
+      size = Size(w * 0.92f, h * 0.42f),
+    )
+    drawRect(
+      color = edgeColor,
+      topLeft = Offset(w * 0.18f, h * 0.70f),
+      size = Size(w * 0.64f, h * 0.30f),
+    )
   }
 }
 

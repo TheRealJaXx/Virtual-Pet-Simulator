@@ -61,6 +61,9 @@ import com.aistudio.pocketpal.shared.PetCareAction
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PixelFoodOrPropSprite
 import com.aistudio.pocketpal.shared.PixelPetSprite
+import com.aistudio.pocketpal.shared.PixelSickGroundShadow
+import com.aistudio.pocketpal.shared.PixelSickThermometer
+import com.aistudio.pocketpal.shared.PixelSickWavyLines
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.WearSyncContract
@@ -166,6 +169,14 @@ private fun WearPetCompanionScreen() {
               .border(2.dp, Color(0xFFE06D53), RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center,
           ) {
+            if (snapshot.sick) {
+              PixelSickGroundShadow(
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .padding(bottom = 8.dp)
+                  .size(width = 52.dp, height = 10.dp),
+              )
+            }
             if (snapshot.poopPresent) {
               Row(
                 verticalAlignment = Alignment.Bottom,
@@ -186,6 +197,20 @@ private fun WearPetCompanionScreen() {
                 snapshot = snapshot,
                 actionBounce = bounce,
                 modifier = Modifier.size(68.dp),
+              )
+            }
+            if (snapshot.sick) {
+              PixelSickWavyLines(
+                modifier = Modifier
+                  .align(Alignment.TopStart)
+                  .padding(start = 6.dp, top = 6.dp)
+                  .size(20.dp),
+              )
+              PixelSickThermometer(
+                modifier = Modifier
+                  .align(Alignment.TopEnd)
+                  .padding(end = 6.dp, top = 4.dp)
+                  .size(width = 18.dp, height = 24.dp),
               )
             }
           }

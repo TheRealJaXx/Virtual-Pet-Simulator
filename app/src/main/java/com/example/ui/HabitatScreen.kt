@@ -121,6 +121,9 @@ import com.aistudio.pocketpal.shared.PixelEggExplosionSprite
 import com.aistudio.pocketpal.shared.PixelFoodOrPropSprite
 import com.aistudio.pocketpal.shared.PixelPetSprite
 import com.aistudio.pocketpal.shared.PixelRandomEggBadge
+import com.aistudio.pocketpal.shared.PixelSickGroundShadow
+import com.aistudio.pocketpal.shared.PixelSickThermometer
+import com.aistudio.pocketpal.shared.PixelSickWavyLines
 import com.aistudio.pocketpal.shared.PixelSyringeSprite
 import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
@@ -174,6 +177,7 @@ fun HabitatScreen(
   onCancelAdopt: () -> Unit = {},
   onAdvanceTime: (Long) -> Unit = {},
   onResetTimeOffset: () -> Unit = {},
+  onSetSickForTesting: (Boolean) -> Unit = {},
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onHatchPet: (String, PetSpecies) -> Unit,
@@ -291,6 +295,7 @@ fun HabitatScreen(
             onStartAdoptSlot = onStartAdoptSlot,
             onAdvanceTime = onAdvanceTime,
             onResetTimeOffset = onResetTimeOffset,
+            onSetSickForTesting = onSetSickForTesting,
             onSaveResetPin = onSaveResetPin,
             onResetPetWithPin = onResetPetWithPin,
             onCompleteEggHatch = onCompleteEggHatch,
@@ -939,6 +944,7 @@ private fun ActiveTamagotchiHabitat(
   onStartAdoptSlot: (String?) -> Unit,
   onAdvanceTime: (Long) -> Unit,
   onResetTimeOffset: () -> Unit,
+  onSetSickForTesting: (Boolean) -> Unit,
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onCompleteEggHatch: () -> Unit,
@@ -1045,30 +1051,36 @@ private fun ActiveTamagotchiHabitat(
     !snapshot.sleeping &&
     snapshot.stage != EvolutionStage.EGG
 
-  LaunchedEffect(shouldWalkIdle, snapshot.species, activeSlotId) {
+  LaunchedEffect(shouldWalkIdle, snapshot.species, activeSlotId, snapshot.sick) {
     if (shouldWalkIdle) {
-      val duration = speciesWalkDurationMillis(snapshot.species)
-      var current = walkFraction.coerceIn(0f, 1f)
+      val baseDuration = speciesWalkDurationMillis(snapshot.species)
+      val minBound = if (snapshot.sick) 0.28f else 0f
+      val maxBound = if (snapshot.sick) 0.72f else 1f
+      val duration = if (snapshot.sick) (baseDuration * 2.1f).roundToInt() else baseDuration
+      val pauseMs = if (snapshot.sick) 760L else 320L
+      val span = (maxBound - minBound).coerceAtLeast(0.01f)
+      var current = walkFraction.coerceIn(minBound, maxBound)
+      walkFraction = current
       while (true) {
         if (walkingRight) {
-          val rightDur = ((1f - current).coerceIn(0f, 1f) * duration).roundToInt()
+          val rightDur = (((maxBound - current).coerceIn(0f, span) / span) * duration).roundToInt()
           if (rightDur > 0) {
-            animateLinearValue(from = current, to = 1f, durationMillis = rightDur) { walkFraction = it }
+            animateLinearValue(from = current, to = maxBound, durationMillis = rightDur) { walkFraction = it }
           } else {
-            walkFraction = 1f
+            walkFraction = maxBound
           }
-          current = 1f
-          delay(320L)
+          current = maxBound
+          delay(pauseMs)
           walkingRight = false
         } else {
-          val leftDur = (current.coerceIn(0f, 1f) * duration).roundToInt()
+          val leftDur = (((current - minBound).coerceIn(0f, span) / span) * duration).roundToInt()
           if (leftDur > 0) {
-            animateLinearValue(from = current, to = 0f, durationMillis = leftDur) { walkFraction = it }
+            animateLinearValue(from = current, to = minBound, durationMillis = leftDur) { walkFraction = it }
           } else {
-            walkFraction = 0f
+            walkFraction = minBound
           }
-          current = 0f
-          delay(320L)
+          current = minBound
+          delay(pauseMs)
           walkingRight = true
         }
       }
@@ -1541,6 +1553,7 @@ private fun ActiveTamagotchiHabitat(
       timeOffsetMillis = timeOffsetMillis,
       onAdvanceTime = onAdvanceTime,
       onResetTimeOffset = onResetTimeOffset,
+      onSetSickForTesting = onSetSickForTesting,
       onDismiss = { showTimeTravelDialog = false },
     )
   }
@@ -2195,27 +2208,68 @@ private fun TamagotchiLcdViewport(
             EvolutionStage.ADULT -> 136.dp
             EvolutionStage.EGG -> 124.dp
           }
-          Row(
+          Box(
             modifier = Modifier
               .align(Alignment.BottomCenter)
               .padding(bottom = 18.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentAlignment = Alignment.BottomCenter,
           ) {
-            PixelPetSprite(
-              snapshot = snapshot,
-              actionBounce = actionBounce,
-              modifier = Modifier.size(sleepSpriteSize),
-            )
-            Text(
-              text = "Zzz",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              color = Color(0xFFF6D98E),
-              modifier = Modifier.padding(top = 12.dp),
-            )
+            if (snapshot.sick) {
+              PixelSickGroundShadow(
+                modifier = Modifier
+                  .size(width = sleepSpriteSize * 0.88f, height = 16.dp)
+                  .offset(y = 2.dp),
+              )
+            }
+            Row(
+              verticalAlignment = Alignment.Top,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Box {
+                PixelPetSprite(
+                  snapshot = snapshot,
+                  actionBounce = actionBounce,
+                  modifier = Modifier.size(sleepSpriteSize),
+                )
+                if (snapshot.sick) {
+                  PixelSickWavyLines(
+                    modifier = Modifier
+                      .align(Alignment.TopStart)
+                      .offset(x = (-26).dp, y = (-8).dp)
+                      .size(38.dp)
+                      .testTag("lcd_sick_waves"),
+                  )
+                  PixelSickThermometer(
+                    modifier = Modifier
+                      .align(Alignment.TopEnd)
+                      .offset(x = 22.dp, y = (-26).dp)
+                      .size(width = 34.dp, height = 44.dp)
+                      .testTag("lcd_sick_thermometer"),
+                  )
+                }
+              }
+              Text(
+                text = "Zzz",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF6D98E),
+                modifier = Modifier.padding(top = 12.dp),
+              )
+            }
           }
         } else {
+          var sickShiverStep by remember { mutableIntStateOf(0) }
+          LaunchedEffect(snapshot.sick) {
+            if (snapshot.sick) {
+              while (true) {
+                delay(140L)
+                sickShiverStep = (sickShiverStep + 1) % 6
+              }
+            } else {
+              sickShiverStep = 0
+            }
+          }
+
           BoxWithConstraints(
             modifier = Modifier
               .fillMaxSize()
@@ -2230,29 +2284,74 @@ private fun TamagotchiLcdViewport(
             }
             val spritePx = with(density) { spriteSize.toPx() }
             val maxXPx = with(density) { maxWidth.toPx() }
-            val maxTravelPx = (maxXPx - spritePx - if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f)
+            val sickSideMarginPx = if (snapshot.sick) with(density) { 26.dp.toPx() } else 0f
+            val poopReservePx = if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f
+            val maxTravelPx = (maxXPx - spritePx - poopReservePx - sickSideMarginPx * 2f)
               .coerceAtLeast(0f)
+            val shiverXPx = when {
+              !snapshot.sick -> 0
+              sickShiverStep == 1 -> with(density) { (-1.5f).dp.toPx() }.roundToInt()
+              sickShiverStep == 2 -> with(density) { 1.5f.dp.toPx() }.roundToInt()
+              else -> 0
+            }
+            val frameDuration = if (snapshot.sick) {
+              (speciesFrameDurationMillis(snapshot.species) * 1.7f).roundToInt()
+            } else {
+              speciesFrameDurationMillis(snapshot.species)
+            }
 
-            PixelPetSprite(
-              snapshot = snapshot,
-              actionBounce = actionBounce,
-              flipHorizontal = !walkingRight,
-              frameDurationMillis = speciesFrameDurationMillis(snapshot.species),
+            Box(
               modifier = Modifier
                 .align(Alignment.BottomStart)
                 .offset {
                   val wf = walkFractionProvider()
+                  val baseY = speciesYOffsetPx(
+                    species = snapshot.species,
+                    walkFraction = wf,
+                    densityScale = density.density,
+                  )
+                  val effectiveY = if (snapshot.sick) baseY * 0.18f else baseY
                   IntOffset(
-                    x = (maxTravelPx * wf).roundToInt(),
-                    y = speciesYOffsetPx(
-                      species = snapshot.species,
-                      walkFraction = wf,
-                      densityScale = density.density,
-                    ).roundToInt(),
+                    x = (sickSideMarginPx + maxTravelPx * wf).roundToInt() + shiverXPx,
+                    y = effectiveY.roundToInt(),
                   )
                 }
                 .size(spriteSize),
-            )
+            ) {
+              if (snapshot.sick) {
+                PixelSickGroundShadow(
+                  modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .size(width = spriteSize * 0.88f, height = 16.dp)
+                    .offset(y = 2.dp),
+                )
+              }
+
+              PixelPetSprite(
+                snapshot = snapshot,
+                actionBounce = actionBounce,
+                flipHorizontal = !walkingRight,
+                frameDurationMillis = frameDuration,
+                modifier = Modifier.fillMaxSize(),
+              )
+
+              if (snapshot.sick) {
+                PixelSickWavyLines(
+                  modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-24).dp, y = (-8).dp)
+                    .size(40.dp)
+                    .testTag("lcd_sick_waves"),
+                )
+                PixelSickThermometer(
+                  modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 24.dp, y = (-18).dp)
+                    .size(width = 36.dp, height = 46.dp)
+                    .testTag("lcd_sick_thermometer"),
+                )
+              }
+            }
 
             if (snapshot.poopPresent) {
               PixelFoodOrPropSprite(
@@ -2671,6 +2770,7 @@ private fun TimeTravelBackdoorDialog(
   timeOffsetMillis: Long,
   onAdvanceTime: (Long) -> Unit,
   onResetTimeOffset: () -> Unit,
+  onSetSickForTesting: (Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val totalSec = (timeOffsetMillis / 1000L).coerceAtLeast(0L)
@@ -2746,6 +2846,35 @@ private fun TimeTravelBackdoorDialog(
             onClick = onResetTimeOffset,
             modifier = Modifier.weight(1f),
           ) { Text("Reset Clock") }
+        }
+        val canToggleSick = snapshot.stage != EvolutionStage.EGG
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FilledTonalButton(
+            onClick = { onSetSickForTesting(!snapshot.sick) },
+            enabled = canToggleSick,
+            colors = if (!snapshot.sick) {
+              ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            } else {
+              ButtonDefaults.filledTonalButtonColors()
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("cheat_toggle_sick_button"),
+          ) {
+            Text(
+              when {
+                !canToggleSick -> "Make Sick (Hatch First)"
+                snapshot.sick -> "Cure Pet (Test)"
+                else -> "Make Sick (Test)"
+              }
+            )
+          }
         }
       }
     },

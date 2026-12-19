@@ -294,6 +294,26 @@ class PetViewModel(
     }
   }
 
+  fun setPetSickForTesting(sick: Boolean) {
+    val pet = resolveActivePet() ?: return
+    if (_isBusy.value || pet.stage == EvolutionStage.EGG.name) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = repository.setPetSickForTesting(currentUserId, pet, sick)
+      _isBusy.value = false
+      res.onSuccess {
+        triggerBounce(if (sick) "Sick!" else "Cured!")
+        _feedbackMessage.value = if (sick) {
+          "${pet.name} is now sick (test mode)."
+        } else {
+          "${pet.name} is feeling healthy again!"
+        }
+      }.onFailure { err ->
+        _feedbackMessage.value = err.message ?: "Could not update sick status"
+      }
+    }
+  }
+
   fun saveResetPin(
     pin: String,
     onComplete: () -> Unit = {},

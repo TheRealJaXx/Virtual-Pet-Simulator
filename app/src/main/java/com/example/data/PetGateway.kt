@@ -68,6 +68,12 @@ interface PetGateway {
     newName: String,
   ): Result<Unit>
 
+  suspend fun setPetSickForTesting(
+    userId: String,
+    currentPet: PetProfile,
+    sick: Boolean,
+  ): Result<Unit>
+
   fun observeHasResetPin(userId: String): Flow<Boolean>
 
   suspend fun saveResetPin(

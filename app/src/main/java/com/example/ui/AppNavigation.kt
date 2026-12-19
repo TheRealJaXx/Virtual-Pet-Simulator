@@ -241,6 +241,7 @@ private fun MainShell(
               onResetTimeOffset = {
                 scope.launch { localCache.resetTimeOffset() }
               },
+              onSetSickForTesting = petViewModel::setPetSickForTesting,
               onSaveResetPin = petViewModel::saveResetPin,
               onResetPetWithPin = petViewModel::resetPetWithPin,
               onHatchPet = petViewModel::hatchPet,

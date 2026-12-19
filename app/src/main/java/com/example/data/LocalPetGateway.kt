@@ -435,6 +435,30 @@ class LocalPetGateway(
     Result.failure(e)
   }
 
+  override suspend fun setPetSickForTesting(
+    userId: String,
+    currentPet: PetProfile,
+    sick: Boolean,
+  ): Result<Unit> = try {
+    val normalizedSlot = PetLocalCache.normalizeSlotId(currentPet.docId)
+    val current = localCache.readLocalPets().firstOrNull {
+      PetLocalCache.normalizeSlotId(it.docId) == normalizedSlot
+    } ?: currentPet
+    val nextHealth = if (sick) minOf(current.health, 45L).coerceAtLeast(0L) else 100L
+    saveAndSync(
+      current.copy(
+        sick = sick,
+        health = nextHealth,
+        updatedAt = Timestamp(Date()),
+      )
+    )
+    Result.success(Unit)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
   override fun observeHasResetPin(userId: String): Flow<Boolean> =
     localCache.hasLocalResetPinFlow
 

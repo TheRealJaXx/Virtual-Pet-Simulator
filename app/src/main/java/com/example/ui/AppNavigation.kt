@@ -476,8 +476,12 @@ private fun MainShell(
               onResetPetWithPin = petViewModel::resetPetWithPin,
               onHatchPet = petViewModel::hatchPet,
               onCompleteEggHatch = petViewModel::completeEggHatch,
-              onCareAction = { action ->
-                petViewModel.performCare(action, activePetRequest)
+              onCareAction = { action, awardCleanHappiness ->
+                petViewModel.performCare(
+                  action = action,
+                  activeRequest = activePetRequest,
+                  awardCleanHappiness = awardCleanHappiness,
+                )
               },
               onFeedFood = { food ->
                 petViewModel.feedPet(food, activePetRequest)

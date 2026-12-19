@@ -153,10 +153,12 @@ class LocalPetGateway(
       music = 0L,
       sleeping = false,
       poopPresent = false,
+      poopCount = 0L,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = nowMillis,
       lowHungerSinceMillis = 0L,
       sick = false,
+      sickDosesRemaining = 0L,
       equippedAccessoryId = "",
       unlockedAccessories = emptyList(),
       equippedThemeId = "COTTAGE_DAY",
@@ -210,10 +212,12 @@ class LocalPetGateway(
       music = s.music.toLong(),
       sleeping = false,
       poopPresent = false,
+      poopCount = 0L,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = s.lastPoopAtMillis,
       lowHungerSinceMillis = s.lowHungerSinceMillis,
       sick = false,
+      sickDosesRemaining = 0L,
       updatedAt = Timestamp(Date()),
     )
     localCache.markBakedOffsetMatchesCurrentTimeOffset()
@@ -249,6 +253,7 @@ class LocalPetGateway(
     currentPet: PetProfile,
     action: PetCareAction,
     activeRequest: PetRequest?,
+    awardCleanHappiness: Boolean,
   ): Result<CareResultWithBonus> = try {
     val slotId = PetLocalCache.normalizeSlotId(currentPet.docId)
     val virtualNow = localCache.currentVirtualTimeMillis()
@@ -259,6 +264,7 @@ class LocalPetGateway(
       action = action,
       nowMillis = virtualNow,
       lastActiveAtMillis = lastActiveAt,
+      awardCleanHappiness = awardCleanHappiness,
     )
     val matchedReq = PetRequestEngine.matchesCareAction(activeRequest, action, virtualNow)
     val reqBonusCoins = if (matchedReq) EconomyConfig.REQUEST_REWARD_COINS else 0
@@ -286,10 +292,12 @@ class LocalPetGateway(
       music = s.music.toLong(),
       sleeping = s.sleeping,
       poopPresent = s.poopPresent,
+      poopCount = s.poopCount.toLong(),
       poopCreatedAtMillis = s.poopCreatedAtMillis,
       lastPoopAtMillis = s.lastPoopAtMillis,
       lowHungerSinceMillis = s.lowHungerSinceMillis,
       sick = s.sick,
+      sickDosesRemaining = s.sickDosesRemaining.toLong(),
       updatedAt = Timestamp(Date()),
     )
     localCache.saveUnconsumedDecay(slotId, s)
@@ -390,10 +398,12 @@ class LocalPetGateway(
       health = s.health.toLong(),
       sleeping = s.sleeping,
       poopPresent = s.poopPresent,
+      poopCount = s.poopCount.toLong(),
       poopCreatedAtMillis = s.poopCreatedAtMillis,
       lastPoopAtMillis = s.lastPoopAtMillis,
       lowHungerSinceMillis = s.lowHungerSinceMillis,
       sick = s.sick,
+      sickDosesRemaining = s.sickDosesRemaining.toLong(),
       updatedAt = Timestamp(Date()),
     )
     localCache.saveUnconsumedDecay(slotId, s)
@@ -770,10 +780,12 @@ class LocalPetGateway(
       happiness = s.happiness.toLong(),
       health = s.health.toLong(),
       poopPresent = s.poopPresent,
+      poopCount = s.poopCount.toLong(),
       poopCreatedAtMillis = s.poopCreatedAtMillis,
       lastPoopAtMillis = s.lastPoopAtMillis,
       lowHungerSinceMillis = s.lowHungerSinceMillis,
       sick = s.sick,
+      sickDosesRemaining = s.sickDosesRemaining.toLong(),
       sitterUntilMillis = s.sitterUntilMillis,
       sitterHiresToday = s.sitterHiresToday.toLong(),
       sitterHireEpochDay = s.sitterHireEpochDay.toLong(),
@@ -930,9 +942,11 @@ class LocalPetGateway(
       PetLocalCache.normalizeSlotId(it.docId) == normalizedSlot
     } ?: currentPet
     val nextHealth = if (sick) minOf(current.health, 45L).coerceAtLeast(0L) else 100L
+    val nextDoses = if (sick) 1L else 0L
     saveAndSync(
       current.copy(
         sick = sick,
+        sickDosesRemaining = nextDoses,
         health = nextHealth,
         updatedAt = Timestamp(Date()),
       )

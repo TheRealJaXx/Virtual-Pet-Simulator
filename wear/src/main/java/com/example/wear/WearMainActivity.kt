@@ -177,7 +177,7 @@ private fun WearPetCompanionScreen() {
                   .size(width = 52.dp, height = 10.dp),
               )
             }
-            if (snapshot.poopPresent) {
+            if (snapshot.poopCount > 0) {
               Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -187,10 +187,20 @@ private fun WearPetCompanionScreen() {
                   actionBounce = bounce,
                   modifier = Modifier.size(54.dp),
                 )
-                PixelFoodOrPropSprite(
-                  propId = "poop",
-                  modifier = Modifier.size(22.dp),
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  if (snapshot.poopCount > 1) {
+                    Text(
+                      text = "x${snapshot.poopCount}",
+                      fontSize = 9.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFF3E2723),
+                    )
+                  }
+                  PixelFoodOrPropSprite(
+                    propId = "poop",
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
               }
             } else {
               PixelPetSprite(

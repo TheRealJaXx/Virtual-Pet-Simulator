@@ -77,10 +77,12 @@ service cloud.firestore {
              (!('education' in data) || isStatInt(data.education)) &&
              (!('music' in data) || isStatInt(data.music)) &&
              (!('poopPresent' in data) || data.poopPresent is bool) &&
+             (!('poopCount' in data) || (data.poopCount is int && data.poopCount >= 0 && data.poopCount <= 4)) &&
              (!('poopCreatedAtMillis' in data) || (data.poopCreatedAtMillis is int && data.poopCreatedAtMillis >= 0)) &&
              (!('lastPoopAtMillis' in data) || (data.lastPoopAtMillis is int && data.lastPoopAtMillis >= 0)) &&
              (!('lowHungerSinceMillis' in data) || (data.lowHungerSinceMillis is int && data.lowHungerSinceMillis >= 0)) &&
               (!('sick' in data) || data.sick is bool) &&
+              (!('sickDosesRemaining' in data) || (data.sickDosesRemaining is int && data.sickDosesRemaining >= 0 && data.sickDosesRemaining <= 3)) &&
               (!('species' in data) || isValidSpecies(data.species)) &&
               (!('sitterUntilMillis' in data) || (data.sitterUntilMillis is int && data.sitterUntilMillis >= 0)) &&
               (!('sitterHiresToday' in data) || (data.sitterHiresToday is int && data.sitterHiresToday >= 0 && data.sitterHiresToday <= 100)) &&
@@ -131,7 +133,7 @@ service cloud.firestore {
                          'equippedThemeId', 'unlockedThemes',
                          'checkInStreak', 'lastCheckInEpochDay',
                          'health', 'education', 'music',
-                         'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
+                         'poopPresent', 'poopCount', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick', 'sickDosesRemaining',
                          'sitterUntilMillis', 'sitterHiresToday', 'sitterHireEpochDay',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -155,7 +157,7 @@ service cloud.firestore {
                          'equippedThemeId', 'unlockedThemes',
                          'checkInStreak', 'lastCheckInEpochDay',
                          'health', 'education', 'music',
-                         'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
+                         'poopPresent', 'poopCount', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick', 'sickDosesRemaining',
                          'sitterUntilMillis', 'sitterHiresToday', 'sitterHireEpochDay',
                          'updatedAt'
                        ]);

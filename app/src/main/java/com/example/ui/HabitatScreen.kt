@@ -111,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.AccessoryCatalog
 import com.aistudio.pocketpal.shared.ActivityCircleNoSprite
 import com.aistudio.pocketpal.shared.ActivityCirclePetSprite
+import com.aistudio.pocketpal.shared.BalanceConfig
 import com.aistudio.pocketpal.shared.CheatInput
 import com.aistudio.pocketpal.shared.DailyCheckInEngine
 import com.aistudio.pocketpal.shared.DailyCheckInReward
@@ -216,7 +217,7 @@ fun HabitatScreen(
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onHatchPet: (String, PetSpecies) -> Unit,
   onCompleteEggHatch: () -> Unit,
-  onCareAction: (PetCareAction) -> Unit,
+  onCareAction: (PetCareAction, Boolean) -> Unit,
   onFeedFood: (FoodItem) -> Unit,
   onMiniGameReward: (String, Int, MiniGameEngine, Int, Boolean) -> Unit,
   onOpenShop: () -> Unit,
@@ -1016,7 +1017,7 @@ private fun ActiveTamagotchiHabitat(
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onCompleteEggHatch: () -> Unit,
-  onCareAction: (PetCareAction) -> Unit,
+  onCareAction: (PetCareAction, Boolean) -> Unit,
   onFeedFood: (FoodItem) -> Unit,
   onMiniGameReward: (String, Int, MiniGameEngine, Int, Boolean) -> Unit,
   onOpenShop: () -> Unit,
@@ -1127,6 +1128,15 @@ private fun ActiveTamagotchiHabitat(
   var animSyringeStep by remember { mutableIntStateOf(0) }
   var mopProgress by remember { mutableFloatStateOf(0f) }
   var mopWiped by remember { mutableStateOf(false) }
+  var cleanSessionAwardedHappiness by remember(activeSlotId) { mutableStateOf(false) }
+  var lastHealthAnimVirtualMillis by remember(activeSlotId) { mutableLongStateOf(0L) }
+  var useFastHealthAnim by remember(activeSlotId) { mutableStateOf(false) }
+
+  LaunchedEffect(snapshot.poopCount, activeSlotId) {
+    if (snapshot.poopCount <= 0) {
+      cleanSessionAwardedHappiness = false
+    }
+  }
 
   val isAnimating = lcdMode is LcdMode.ActivityAnimation ||
     lcdMode is LcdMode.CleanPoopAnimation ||
@@ -1202,7 +1212,7 @@ private fun ActiveTamagotchiHabitat(
         if (mode.isEating && mode.foodItem != null) {
           onFeedFood(mode.foodItem)
         } else if (mode.careAction != null) {
-          onCareAction(mode.careAction)
+          onCareAction(mode.careAction, true)
         }
         lcdMode = LcdMode.Idle
       }
@@ -1210,23 +1220,28 @@ private fun ActiveTamagotchiHabitat(
       LcdMode.CleanPoopAnimation -> {
         mopWiped = false
         mopProgress = 0f
-        animateLinearValue(from = 0f, to = 0.55f, durationMillis = 850) { mopProgress = it }
+        animateLinearValue(from = 0f, to = 0.55f, durationMillis = BalanceConfig.CLEAN_ANIM_SWEEP_IN_MS) { mopProgress = it }
         mopWiped = true
-        animateLinearValue(from = 0.55f, to = 1f, durationMillis = 750) { mopProgress = it }
-        delay(220L)
-        onCareAction(PetCareAction.CLEAN)
+        animateLinearValue(from = 0.55f, to = 1f, durationMillis = BalanceConfig.CLEAN_ANIM_SWEEP_OUT_MS) { mopProgress = it }
+        delay(BalanceConfig.CLEAN_ANIM_FINISH_DELAY_MS)
+        val awardHappiness = !cleanSessionAwardedHappiness
+        cleanSessionAwardedHappiness = true
+        onCareAction(PetCareAction.CLEAN, awardHappiness)
         lcdMode = LcdMode.Idle
       }
 
       LcdMode.HealthSyringeAnimation -> {
+        val introMs = if (useFastHealthAnim) BalanceConfig.HEALTH_ANIM_INTRO_FAST_MS else BalanceConfig.HEALTH_ANIM_INTRO_NORMAL_MS
+        val stepMs = if (useFastHealthAnim) BalanceConfig.HEALTH_ANIM_STEP_FAST_MS else BalanceConfig.HEALTH_ANIM_STEP_NORMAL_MS
+        val outroMs = if (useFastHealthAnim) BalanceConfig.HEALTH_ANIM_OUTRO_FAST_MS else BalanceConfig.HEALTH_ANIM_OUTRO_NORMAL_MS
         animSyringeStep = 0
-        delay(350L)
+        delay(introMs)
         for (step in 1..4) {
           animSyringeStep = step
-          delay(420L)
+          delay(stepMs)
         }
-        delay(250L)
-        onCareAction(PetCareAction.HEALTH)
+        delay(outroMs)
+        onCareAction(PetCareAction.HEALTH, true)
         lcdMode = LcdMode.Idle
       }
 
@@ -1255,7 +1270,7 @@ private fun ActiveTamagotchiHabitat(
           TamagotchiSelection.FEEDING -> lcdMode = LcdMode.FoodCategoryMenu(focusedIndex = 0)
           TamagotchiSelection.LIGHT -> {
             lcdMode = LcdMode.Idle
-            onCareAction(if (snapshot.sleeping) PetCareAction.WAKE else PetCareAction.SLEEP)
+            onCareAction(if (snapshot.sleeping) PetCareAction.WAKE else PetCareAction.SLEEP, true)
           }
           TamagotchiSelection.PLAYING -> lcdMode = LcdMode.GameMenu(focusedIndex = 0)
           TamagotchiSelection.EDUCATION -> lcdMode = LcdMode.ActivityAnimation(
@@ -1268,7 +1283,13 @@ private fun ActiveTamagotchiHabitat(
             isEating = false,
             careAction = PetCareAction.MUSIC,
           )
-          TamagotchiSelection.HEALTH -> lcdMode = LcdMode.HealthSyringeAnimation
+          TamagotchiSelection.HEALTH -> {
+            val nowVirtual = System.currentTimeMillis() + currentTimeOffsetMillis
+            useFastHealthAnim = lastHealthAnimVirtualMillis > 0L &&
+              (nowVirtual - lastHealthAnimVirtualMillis) in 0L..BalanceConfig.HEALTH_REPEAT_WINDOW_MILLIS
+            lastHealthAnimVirtualMillis = nowVirtual
+            lcdMode = LcdMode.HealthSyringeAnimation
+          }
           TamagotchiSelection.CLEANUP -> lcdMode = LcdMode.CleanPoopAnimation
           TamagotchiSelection.STATS -> lcdMode = LcdMode.StatsViewer(page = 0)
           TamagotchiSelection.SHOP -> onOpenShop()
@@ -2168,12 +2189,12 @@ private fun PetSlotsBar(
                 liveSnap.stage == EvolutionStage.EGG -> "Egg"
                 liveSnap.sick -> "Sick!"
                 sitterActive -> "Sitter"
-                liveSnap.poopPresent -> "Mess!"
+                liveSnap.poopCount > 0 -> "Mess ${liveSnap.poopCount}/${BalanceConfig.MAX_POOP_COUNT}"
                 liveSnap.mood == PetMood.HUNGRY -> "Hungry"
                 else -> liveSnap.stage.displayName
               }
               val subColor = when {
-                liveSnap.sick || (!sitterActive && (liveSnap.poopPresent || liveSnap.mood == PetMood.HUNGRY)) ->
+                liveSnap.sick || (!sitterActive && (liveSnap.poopCount > 0 || liveSnap.mood == PetMood.HUNGRY)) ->
                   MaterialTheme.colorScheme.error
                 sitterActive -> MaterialTheme.colorScheme.secondary
                 isActive -> MaterialTheme.colorScheme.primary
@@ -2552,12 +2573,11 @@ private fun TamagotchiLcdViewport(
                       .size(38.dp)
                       .testTag("lcd_sick_waves"),
                   )
-                  PixelSickThermometer(
+                  SickThermometerWithDoses(
+                    dosesRemaining = snapshot.sickDosesRemaining,
                     modifier = Modifier
                       .align(Alignment.TopEnd)
-                      .offset(x = 22.dp, y = (-26).dp)
-                      .size(width = 34.dp, height = 44.dp)
-                      .testTag("lcd_sick_thermometer"),
+                      .offset(x = 34.dp, y = (-26).dp),
                   )
                 }
               }
@@ -2608,7 +2628,12 @@ private fun TamagotchiLcdViewport(
             val spritePx = with(density) { spriteSize.toPx() }
             val maxXPx = with(density) { maxWidth.toPx() }
             val sickSideMarginPx = if (snapshot.sick) with(density) { 26.dp.toPx() } else 0f
-            val poopReservePx = if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f
+            val poopReservePx = when (snapshot.poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)) {
+              0 -> 0f
+              1 -> with(density) { 48.dp.toPx() }
+              2 -> with(density) { 80.dp.toPx() }
+              else -> with(density) { 88.dp.toPx() }
+            }
             val sitterReservePx = if (sitterActive) with(density) { 54.dp.toPx() } else 0f
             val maxTravelPx = (maxXPx - spritePx - poopReservePx - sitterReservePx - sickSideMarginPx * 2f)
               .coerceAtLeast(0f)
@@ -2667,25 +2692,40 @@ private fun TamagotchiLcdViewport(
                     .size(40.dp)
                     .testTag("lcd_sick_waves"),
                 )
-                PixelSickThermometer(
+                SickThermometerWithDoses(
+                  dosesRemaining = snapshot.sickDosesRemaining,
                   modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 24.dp, y = (-18).dp)
-                    .size(width = 36.dp, height = 46.dp)
-                    .testTag("lcd_sick_thermometer"),
+                    .offset(x = 34.dp, y = (-18).dp),
                 )
               }
             }
 
-            if (snapshot.poopPresent) {
-              PixelFoodOrPropSprite(
-                propId = "poop",
+            if (snapshot.poopCount > 0) {
+              val poopPositions = listOf(
+                0.dp to 2.dp,    // slot 0: bottom-right
+                34.dp to 4.dp,   // slot 1: left of slot 0
+                16.dp to 32.dp,  // slot 2: stacked behind right
+                50.dp to 30.dp,  // slot 3: stacked behind left
+              )
+              val count = snapshot.poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)
+              Box(
                 modifier = Modifier
                   .align(Alignment.BottomEnd)
-                  .padding(end = 6.dp, bottom = 4.dp)
-                  .size(46.dp)
                   .testTag("lcd_poop_sprite"),
-              )
+              ) {
+                for (i in 0 until count) {
+                  val (endPad, bottomPad) = poopPositions[i]
+                  PixelFoodOrPropSprite(
+                    propId = "poop",
+                    modifier = Modifier
+                      .align(Alignment.BottomEnd)
+                      .padding(end = endPad, bottom = bottomPad)
+                      .size(38.dp)
+                      .testTag("lcd_poop_sprite_$i"),
+                  )
+                }
+              }
             } else if (sitterActive) {
               PixelFoodOrPropSprite(
                 propId = "pet_sitter",
@@ -3567,3 +3607,42 @@ private fun TimeTravelBackdoorDialog(
     },
   )
 }
+
+@Composable
+private fun SickThermometerWithDoses(
+  dosesRemaining: Int,
+  modifier: Modifier = Modifier,
+) {
+  val clampedDoses = dosesRemaining.coerceIn(1, BalanceConfig.MAX_SICK_DOSES)
+  Row(
+    modifier = modifier.testTag("lcd_sick_thermometer"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
+  ) {
+    PixelSickThermometer(
+      modifier = Modifier.size(width = 30.dp, height = 40.dp),
+    )
+    Row(
+      modifier = Modifier
+        .clip(RoundedCornerShape(6.dp))
+        .background(Color(0xE6221C2A))
+        .border(1.dp, Color(0xFFFFFFFF).copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+        .padding(horizontal = 4.dp, vertical = 3.dp)
+        .testTag("lcd_sick_dose_meter"),
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      for (pip in 0 until BalanceConfig.MAX_SICK_DOSES) {
+        val active = pip < clampedDoses
+        Box(
+          modifier = Modifier
+            .size(6.dp)
+            .clip(CircleShape)
+            .background(if (active) Color(0xFFFF6B6B) else Color(0xFF5A5266))
+            .border(0.5.dp, Color(0xFF1A1622), CircleShape),
+        )
+      }
+    }
+  }
+}
+

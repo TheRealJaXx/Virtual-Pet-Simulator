@@ -157,7 +157,7 @@ object FoodCatalog {
       id = "plain_cracker",
       name = "Cracker",
       category = FoodCategory.SNACKS,
-      hungerGain = 12,
+      hungerGain = BalanceConfig.FOOD_HUNGER_PLAIN_CRACKER,
       happinessGain = 2,
       priceCoins = 0,
       previewColorHex = 0xFFE6C999,
@@ -166,7 +166,7 @@ object FoodCatalog {
       id = "chicken",
       name = "Chicken",
       category = FoodCategory.SNACKS,
-      hungerGain = 30,
+      hungerGain = BalanceConfig.FOOD_HUNGER_CHICKEN,
       happinessGain = 10,
       energyGain = 4,
       priceCoins = 3,
@@ -176,7 +176,7 @@ object FoodCatalog {
       id = "rice_ball",
       name = "Rice Ball",
       category = FoodCategory.SNACKS,
-      hungerGain = 24,
+      hungerGain = BalanceConfig.FOOD_HUNGER_RICE_BALL,
       happinessGain = 6,
       energyGain = 4,
       priceCoins = 3,
@@ -186,7 +186,7 @@ object FoodCatalog {
       id = "berry_tart",
       name = "Berry Tart",
       category = FoodCategory.SNACKS,
-      hungerGain = 18,
+      hungerGain = BalanceConfig.FOOD_HUNGER_BERRY_TART,
       happinessGain = 16,
       priceCoins = 6,
       previewColorHex = 0xFFE06D53,
@@ -195,7 +195,7 @@ object FoodCatalog {
       id = "plain_water",
       name = "Water",
       category = FoodCategory.DRINKS,
-      hungerGain = 8,
+      hungerGain = BalanceConfig.FOOD_HUNGER_PLAIN_WATER,
       happinessGain = 2,
       energyGain = 4,
       priceCoins = 0,
@@ -205,7 +205,7 @@ object FoodCatalog {
       id = "warm_milk",
       name = "Warm Milk",
       category = FoodCategory.DRINKS,
-      hungerGain = 16,
+      hungerGain = BalanceConfig.FOOD_HUNGER_WARM_MILK,
       happinessGain = 8,
       energyGain = 14,
       priceCoins = 3,
@@ -215,7 +215,7 @@ object FoodCatalog {
       id = "berry_juice",
       name = "Berry Juice",
       category = FoodCategory.DRINKS,
-      hungerGain = 12,
+      hungerGain = BalanceConfig.FOOD_HUNGER_BERRY_JUICE,
       happinessGain = 18,
       energyGain = 6,
       priceCoins = 5,
@@ -225,7 +225,7 @@ object FoodCatalog {
       id = "herbal_tea",
       name = "Herbal Tea",
       category = FoodCategory.DRINKS,
-      hungerGain = 10,
+      hungerGain = BalanceConfig.FOOD_HUNGER_HERBAL_TEA,
       happinessGain = 8,
       energyGain = 10,
       healthGain = 14,
@@ -439,11 +439,12 @@ data class PetSnapshot(
   val education: Int = 50,
   val music: Int = 50,
   val sleeping: Boolean = false,
-  val poopPresent: Boolean = false,
+  val poopCount: Int = 0,
   val poopCreatedAtMillis: Long = 0L,
   val lastPoopAtMillis: Long = 0L,
   val lowHungerSinceMillis: Long = 0L,
   val sick: Boolean = false,
+  val sickDosesRemaining: Int = 0,
   val equippedAccessoryId: String = "",
   val equippedThemeId: String = "COTTAGE_DAY",
   val checkInStreak: Int = 0,
@@ -458,6 +459,10 @@ data class PetSnapshot(
   val sitterHiresToday: Int = 0,
   val sitterHireEpochDay: Int = 0,
 ) {
+  /** Derived backward-compatibility flag for Wear & legacy callers. */
+  val poopPresent: Boolean
+    get() = poopCount > 0
+
   fun isSitterActive(nowMillis: Long): Boolean = sitterUntilMillis > nowMillis
 
   fun sitterRemainingMillis(nowMillis: Long): Long =
@@ -522,18 +527,20 @@ data class PetSnapshot(
   companion object {
     const val MAX_PET_SLOTS = 3
     val PET_SLOT_IDS: List<String> = listOf("primary", "slot_2", "slot_3")
-    const val MILLIS_PER_DAY = 86_400_000L
-    const val MAX_DECAY_ELAPSED_MILLIS = 24L * 3_600_000L
-    const val POOP_SICK_DELAY_MILLIS = 90L * 60_000L
-    const val LOW_HUNGER_SICK_DELAY_MILLIS = 3L * 3_600_000L
-    const val EGG_WAIT_MILLIS = 10_000L
-    const val EGG_HATCH_ANIM_MILLIS = 5_000L
-    const val EGG_EXPLOSION_MILLIS = 1_200L
+    const val MILLIS_PER_DAY = BalanceConfig.MILLIS_PER_DAY
+    const val MAX_DECAY_ELAPSED_MILLIS = BalanceConfig.MAX_DECAY_ELAPSED_MILLIS
+    const val MAX_POOP_COUNT = BalanceConfig.MAX_POOP_COUNT
+    const val POOP_SICK_DELAY_MILLIS = BalanceConfig.POOP_SICK_DELAY_MILLIS
+    const val LOW_HUNGER_SICK_DELAY_MILLIS = BalanceConfig.LOW_HUNGER_SICK_DELAY_MILLIS
+    const val MAX_SICK_DOSES = BalanceConfig.MAX_SICK_DOSES
+    const val EGG_WAIT_MILLIS = BalanceConfig.EGG_WAIT_MILLIS
+    const val EGG_HATCH_ANIM_MILLIS = BalanceConfig.EGG_HATCH_ANIM_MILLIS
+    const val EGG_EXPLOSION_MILLIS = BalanceConfig.EGG_EXPLOSION_MILLIS
     const val EGG_TOTAL_HATCH_MILLIS = EGG_WAIT_MILLIS + EGG_HATCH_ANIM_MILLIS + EGG_EXPLOSION_MILLIS
-    const val SITTER_DURATION_MILLIS = 3L * 3_600_000L
-    const val SITTER_COST_COINS = 40
-    const val SITTER_MAX_HIRES_PER_DAY = 3
-    const val SITTER_REMINDER_BEFORE_EXPIRY_MILLIS = 15L * 60_000L
+    const val SITTER_DURATION_MILLIS = BalanceConfig.SITTER_DURATION_MILLIS
+    const val SITTER_COST_COINS = BalanceConfig.SITTER_COST_COINS
+    const val SITTER_MAX_HIRES_PER_DAY = BalanceConfig.SITTER_MAX_HIRES_PER_DAY
+    const val SITTER_REMINDER_BEFORE_EXPIRY_MILLIS = BalanceConfig.SITTER_REMINDER_BEFORE_EXPIRY_MILLIS
   }
 }
 
@@ -611,8 +618,8 @@ object StatDecayEngine {
   /**
    * Applies elapsed stat decay without losing fractional decay on frequent interactions,
    * splits any active Pet Sitter window at sitterUntilMillis, applies 1-year-per-day
-   * aging/evolution, 3–5x/day poop spawning, and sickness triggers
-   * (poop > 90m using active time + at most 90m absence, or hunger < 40% for 3 hours).
+   * aging/evolution, multi-poop spawning (5–7h awake, max 4), hygiene capping, and
+   * sickness severity escalation (1..3 doses).
    */
   fun applyElapsedDecay(
     snapshot: PetSnapshot,
@@ -635,7 +642,7 @@ object StatDecayEngine {
       val energyAdv = if (snapshot.sleeping && coveredMs > 0L) {
         advanceGainStat(
           currentValue = snapshot.energy,
-          ratePerHour = 18.0,
+          ratePerHour = BalanceConfig.SLEEP_ENERGY_RECOVERY_PER_HOUR,
           rawElapsedMs = coveredMs,
           unconsumedMs = snapshot.unconsumedEnergyMs,
           maxVal = 100,
@@ -655,7 +662,7 @@ object StatDecayEngine {
       val coveredSnapshot = snapshot.copy(
         stage = EvolutionStage.stageForAge(snapshot.ageDays(coveredEnd), snapshot.stage),
         energy = energyAdv.nextValue,
-        poopPresent = false,
+        poopCount = 0,
         poopCreatedAtMillis = 0L,
         lastPoopAtMillis = advancedLastPoopAt,
         lowHungerSinceMillis = advancedLowHungerSince,
@@ -698,9 +705,14 @@ object StatDecayEngine {
     } else {
       0L
     }
-    val effectiveHours = min(rawElapsedMs / 3_600_000.0, 24.0).toFloat()
+    val effectiveHours = min(rawElapsedMs / BalanceConfig.MILLIS_PER_HOUR.toDouble(), 24.0).toFloat()
 
-    val hungerPerHour = hungerDecayPerHourForStage(snapshot.stage).toDouble()
+    val awakeHungerRate = hungerDecayPerHourForStage(snapshot.stage).toDouble()
+    val hungerPerHour = if (snapshot.sleeping) {
+      awakeHungerRate * BalanceConfig.SLEEP_HUNGER_DECAY_MULTIPLIER
+    } else {
+      awakeHungerRate
+    }
     val hungerAdv = advanceDropStat(
       currentValue = snapshot.hunger,
       ratePerHour = hungerPerHour,
@@ -710,22 +722,22 @@ object StatDecayEngine {
     )
     val hygieneAdv = advanceDropStat(
       currentValue = snapshot.hygiene,
-      ratePerHour = 2.5,
+      ratePerHour = BalanceConfig.HYGIENE_DECAY_PER_HOUR,
       rawElapsedMs = rawElapsedMs,
       unconsumedMs = snapshot.unconsumedHygieneMs,
-      minVal = 10,
+      minVal = BalanceConfig.MIN_HYGIENE,
     )
     val happinessAdv = advanceDropStat(
       currentValue = snapshot.happiness,
-      ratePerHour = 2.5,
+      ratePerHour = BalanceConfig.HAPPINESS_DECAY_PER_HOUR,
       rawElapsedMs = rawElapsedMs,
       unconsumedMs = snapshot.unconsumedHappinessMs,
-      minVal = 15,
+      minVal = BalanceConfig.MIN_HAPPINESS,
     )
     val energyAdv = if (snapshot.sleeping) {
       advanceGainStat(
         currentValue = snapshot.energy,
-        ratePerHour = 18.0,
+        ratePerHour = BalanceConfig.SLEEP_ENERGY_RECOVERY_PER_HOUR,
         rawElapsedMs = rawElapsedMs,
         unconsumedMs = snapshot.unconsumedEnergyMs,
         maxVal = 100,
@@ -733,43 +745,60 @@ object StatDecayEngine {
     } else {
       advanceDropStat(
         currentValue = snapshot.energy,
-        ratePerHour = 3.0,
+        ratePerHour = BalanceConfig.ENERGY_DECAY_PER_HOUR,
         rawElapsedMs = rawElapsedMs,
         unconsumedMs = snapshot.unconsumedEnergyMs,
-        minVal = 10,
+        minVal = BalanceConfig.MIN_ENERGY,
       )
     }
 
-    val newHunger = hungerAdv.nextValue
-    val newHygiene = hygieneAdv.nextValue
-    val newEnergy = energyAdv.nextValue
-    val newHappiness = happinessAdv.nextValue
-
-    // Schedule poop roughly 3-5 times per day (every 4.8h to 7.2h while awake)
-    var newPoopPresent = snapshot.poopPresent
-    var newPoopCreatedAt = snapshot.poopCreatedAtMillis
+    // Spawn 1 new poop every 5–7 hours of virtual time while awake, up to MAX_POOP_COUNT (4).
+    var newPoopCount = snapshot.poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)
+    var newPoopCreatedAt = if (newPoopCount > 0) snapshot.poopCreatedAtMillis else 0L
     var newLastPoopAt = snapshot.lastPoopAtMillis
-    if (!newPoopPresent && !snapshot.sleeping) {
-      val anchor = snapshot.lastPoopAtMillis.takeIf { it > 0L }
+    if (!snapshot.sleeping && newPoopCount < BalanceConfig.MAX_POOP_COUNT) {
+      val jitterSpan = (BalanceConfig.POOP_MAX_INTERVAL_MINUTES - BalanceConfig.POOP_MIN_INTERVAL_MINUTES + 1)
+        .coerceAtLeast(1)
+      var anchor = snapshot.lastPoopAtMillis.takeIf { it > 0L }
         ?: snapshot.createdAtMillis.takeIf { it > 0L }
         ?: updatedAt.takeIf { it > 0L }
         ?: nowMillis
-      val jitterMinutes = ((anchor / 60_000L + snapshot.hunger + snapshot.energy) % 145L).toInt().coerceAtLeast(0)
-      val intervalMillis = (288L + jitterMinutes) * 60_000L
-      if (nowMillis - anchor >= intervalMillis) {
-        newPoopPresent = true
-        newPoopCreatedAt = (anchor + intervalMillis).coerceAtMost(nowMillis)
-        newLastPoopAt = newPoopCreatedAt
+      while (newPoopCount < BalanceConfig.MAX_POOP_COUNT) {
+        val jitterMinutes = ((anchor / BalanceConfig.MILLIS_PER_MINUTE + snapshot.hunger + snapshot.energy) % jitterSpan.toLong())
+          .toInt()
+          .coerceAtLeast(0)
+        val intervalMillis = (BalanceConfig.POOP_MIN_INTERVAL_MINUTES.toLong() + jitterMinutes) *
+          BalanceConfig.MILLIS_PER_MINUTE
+        if (nowMillis - anchor < intervalMillis) {
+          break
+        }
+        val spawnAt = (anchor + intervalMillis).coerceAtMost(nowMillis)
+        newPoopCount++
+        if (newPoopCreatedAt <= 0L) {
+          newPoopCreatedAt = spawnAt
+        }
+        anchor = spawnAt
+        newLastPoopAt = spawnAt
       }
     }
+    if (!snapshot.sleeping && newPoopCount >= BalanceConfig.MAX_POOP_COUNT && nowMillis > newLastPoopAt) {
+      newLastPoopAt = nowMillis
+    }
 
-    // Track hunger < 40% duration
+    val hygieneCap = maxHygieneForPoopCount(newPoopCount)
+    val newHunger = hungerAdv.nextValue
+    val newHygiene = min(hygieneAdv.nextValue, hygieneCap)
+    val newEnergy = energyAdv.nextValue
+    val newHappiness = happinessAdv.nextValue
+
+    // Track hunger < LOW_HUNGER_THRESHOLD duration
     val newLowHungerSince = when {
-      newHunger >= 40 -> 0L
+      newHunger >= BalanceConfig.LOW_HUNGER_THRESHOLD -> 0L
       snapshot.lowHungerSinceMillis > 0L -> snapshot.lowHungerSinceMillis
-      snapshot.hunger < 40 -> updatedAt.takeIf { it > 0L } ?: nowMillis
+      snapshot.hunger < BalanceConfig.LOW_HUNGER_THRESHOLD -> updatedAt.takeIf { it > 0L } ?: nowMillis
       updatedAt > 0L && snapshot.hunger > newHunger -> {
-        val fraction = ((snapshot.hunger - 39).toFloat() / (snapshot.hunger - newHunger).toFloat()).coerceIn(0f, 1f)
+        val thresholdPlusOne = BalanceConfig.LOW_HUNGER_THRESHOLD - 1
+        val fraction = ((snapshot.hunger - thresholdPlusOne).toFloat() / (snapshot.hunger - newHunger).toFloat()).coerceIn(0f, 1f)
         updatedAt + ((nowMillis - updatedAt) * fraction).toLong()
       }
       else -> nowMillis
@@ -778,13 +807,13 @@ object StatDecayEngine {
     // Poop sickness delay is 90 minutes. When lastActiveAtMillis is provided, count only
     // time the app was in use plus at most 90 minutes of absence so sleeping overnight alone
     // never makes the pet sick. Strict '>' guarantees 0 in-use + 90m capped absence != sick.
-    val effectivePoopExposureMs = if (newPoopPresent && newPoopCreatedAt > 0L) {
+    val effectivePoopExposureMs = if (newPoopCount > 0 && newPoopCreatedAt > 0L) {
       if (lastActiveAtMillis > 0L && lastActiveAtMillis < nowMillis) {
         val inUseBeforeAbsence = (lastActiveAtMillis - newPoopCreatedAt).coerceAtLeast(0L)
         val absenceStart = max(newPoopCreatedAt, lastActiveAtMillis)
         val cappedAbsence = (nowMillis - absenceStart)
           .coerceAtLeast(0L)
-          .coerceAtMost(PetSnapshot.POOP_SICK_DELAY_MILLIS)
+          .coerceAtMost(BalanceConfig.POOP_SICK_DELAY_MILLIS)
         inUseBeforeAbsence + cappedAbsence
       } else {
         (nowMillis - newPoopCreatedAt).coerceAtLeast(0L)
@@ -793,21 +822,62 @@ object StatDecayEngine {
       0L
     }
 
-    val sickFromPoop = newPoopPresent && newPoopCreatedAt > 0L &&
-      effectivePoopExposureMs > PetSnapshot.POOP_SICK_DELAY_MILLIS
-    val sickFromHunger = newHunger < 40 && newLowHungerSince > 0L &&
-      (nowMillis - newLowHungerSince) >= PetSnapshot.LOW_HUNGER_SICK_DELAY_MILLIS
+    val sickFromPoop = newPoopCount > 0 && newPoopCreatedAt > 0L &&
+      effectivePoopExposureMs > BalanceConfig.POOP_SICK_DELAY_MILLIS
+    val sickFromHunger = newHunger < BalanceConfig.LOW_HUNGER_THRESHOLD && newLowHungerSince > 0L &&
+      (nowMillis - newLowHungerSince) >= BalanceConfig.LOW_HUNGER_SICK_DELAY_MILLIS
     val newSick = snapshot.sick || sickFromPoop || sickFromHunger
 
+    val newSickDoses = if (newSick) {
+      var earliestOnsetMs = Long.MAX_VALUE
+      if (sickFromPoop && newPoopCreatedAt > 0L) {
+        earliestOnsetMs = min(earliestOnsetMs, newPoopCreatedAt + BalanceConfig.POOP_SICK_DELAY_MILLIS)
+      }
+      if (sickFromHunger && newLowHungerSince > 0L) {
+        earliestOnsetMs = min(earliestOnsetMs, newLowHungerSince + BalanceConfig.LOW_HUNGER_SICK_DELAY_MILLIS)
+      }
+      val nowDurationMs = if (earliestOnsetMs != Long.MAX_VALUE) {
+        (nowMillis - earliestOnsetMs).coerceAtLeast(0L)
+      } else {
+        0L
+      }
+      if (!snapshot.sick) {
+        val initialDoses = when {
+          nowDurationMs >= BalanceConfig.SICK_DOSE_3_AFTER_MILLIS -> 3
+          nowDurationMs >= BalanceConfig.SICK_DOSE_2_AFTER_MILLIS -> 2
+          else -> 1
+        }
+        initialDoses.coerceIn(1, BalanceConfig.MAX_SICK_DOSES)
+      } else {
+        val baseDoses = snapshot.sickDosesRemaining.coerceIn(1, BalanceConfig.MAX_SICK_DOSES)
+        val prevDurationMs = if (earliestOnsetMs != Long.MAX_VALUE && updatedAt > 0L) {
+          (updatedAt - earliestOnsetMs).coerceAtLeast(0L)
+        } else {
+          nowDurationMs
+        }
+        val crossedTier3 = prevDurationMs < BalanceConfig.SICK_DOSE_3_AFTER_MILLIS &&
+          nowDurationMs >= BalanceConfig.SICK_DOSE_3_AFTER_MILLIS
+        val crossedTier2 = prevDurationMs < BalanceConfig.SICK_DOSE_2_AFTER_MILLIS &&
+          nowDurationMs >= BalanceConfig.SICK_DOSE_2_AFTER_MILLIS
+        when {
+          crossedTier3 -> maxOf(baseDoses, 3)
+          crossedTier2 -> maxOf(baseDoses, 2)
+          else -> baseDoses
+        }.coerceIn(1, BalanceConfig.MAX_SICK_DOSES)
+      }
+    } else {
+      0
+    }
+
     val healthDrop = if (newSick && !snapshot.sick) {
-      45
+      BalanceConfig.SICK_INITIAL_HEALTH_DROP
     } else if (newSick && rawElapsedMs > 0L) {
-      (effectiveHours * 3f).toInt()
+      (effectiveHours * BalanceConfig.SICK_HEALTH_DROP_PER_HOUR).toInt()
     } else {
       0
     }
     val newHealth = if (newSick) {
-      min(45, max(15, snapshot.health - healthDrop))
+      min(BalanceConfig.SICK_MAX_INITIAL_HEALTH, max(BalanceConfig.SICK_MIN_HEALTH, snapshot.health - healthDrop))
     } else {
       snapshot.health
     }
@@ -819,11 +889,12 @@ object StatDecayEngine {
       energy = newEnergy,
       happiness = newHappiness,
       health = newHealth,
-      poopPresent = newPoopPresent,
+      poopCount = newPoopCount,
       poopCreatedAtMillis = newPoopCreatedAt,
       lastPoopAtMillis = newLastPoopAt,
       lowHungerSinceMillis = newLowHungerSince,
       sick = newSick,
+      sickDosesRemaining = newSickDoses,
       sleeping = snapshot.sleeping,
       updatedAtMillis = if (rawElapsedMs > 0L) nowMillis else snapshot.updatedAtMillis,
       unconsumedHungerMs = hungerAdv.leftoverMs,
@@ -833,18 +904,23 @@ object StatDecayEngine {
     )
   }
 
+  fun maxHygieneForPoopCount(poopCount: Int): Int {
+    val clamped = poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)
+    return (100 - BalanceConfig.HYGIENE_PENALTY_PER_POOP * clamped).coerceIn(0, 100)
+  }
+
   fun hungerDecayPerHourForStage(stage: EvolutionStage): Float = when (stage) {
     EvolutionStage.EGG -> 0f
-    EvolutionStage.BABY -> 6.5f
-    EvolutionStage.TEEN -> 4.0f
-    EvolutionStage.ADULT -> 2.2f
+    EvolutionStage.BABY -> BalanceConfig.HUNGER_DECAY_BABY_PER_HOUR
+    EvolutionStage.TEEN -> BalanceConfig.HUNGER_DECAY_TEEN_PER_HOUR
+    EvolutionStage.ADULT -> BalanceConfig.HUNGER_DECAY_ADULT_PER_HOUR
   }
 
   fun hungerGainForStage(baseGain: Int, stage: EvolutionStage): Int {
     val multiplier = when (stage) {
-      EvolutionStage.EGG, EvolutionStage.BABY -> 1.6f
-      EvolutionStage.TEEN -> 1.0f
-      EvolutionStage.ADULT -> 0.65f
+      EvolutionStage.EGG, EvolutionStage.BABY -> BalanceConfig.FOOD_MULT_BABY
+      EvolutionStage.TEEN -> BalanceConfig.FOOD_MULT_TEEN
+      EvolutionStage.ADULT -> BalanceConfig.FOOD_MULT_ADULT
     }
     return (baseGain * multiplier).toInt().coerceAtLeast(1)
   }
@@ -862,11 +938,12 @@ object StatDecayEngine {
       health = 100,
       education = 0,
       music = 0,
-      poopPresent = false,
+      poopCount = 0,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = nowMillis,
       lowHungerSinceMillis = nowMillis,
       sick = false,
+      sickDosesRemaining = 0,
       sleeping = false,
       updatedAtMillis = nowMillis,
       unconsumedHungerMs = 0L,
@@ -898,7 +975,7 @@ object StatDecayEngine {
       happiness = min(100, base.happiness + food.happinessGain),
       energy = min(100, base.energy + food.energyGain),
       health = if (base.sick) base.health else min(100, base.health + food.healthGain),
-      lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
+      lowHungerSinceMillis = if (nextHunger < BalanceConfig.LOW_HUNGER_THRESHOLD) base.lowHungerSinceMillis else 0L,
       sleeping = false,
       unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
     )
@@ -922,6 +999,7 @@ object StatDecayEngine {
     action: PetCareAction,
     nowMillis: Long,
     lastActiveAtMillis: Long = 0L,
+    awardCleanHappiness: Boolean = true,
   ): CareActionOutcome {
     val base = applyElapsedDecay(snapshot, nowMillis, lastActiveAtMillis)
     var next = base
@@ -933,7 +1011,7 @@ object StatDecayEngine {
         next = base.copy(
           hunger = nextHunger,
           happiness = min(100, base.happiness + 8),
-          lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
+          lowHungerSinceMillis = if (nextHunger < BalanceConfig.LOW_HUNGER_THRESHOLD) base.lowHungerSinceMillis else 0L,
           sleeping = false,
           unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
         )
@@ -941,16 +1019,34 @@ object StatDecayEngine {
       }
 
       PetCareAction.CLEAN -> {
+        val nextPoopCount = (base.poopCount - 1).coerceAtLeast(0)
+        val nextPoopCreatedAt = if (nextPoopCount == 0) 0L else base.poopCreatedAtMillis
+        val hygieneCap = maxHygieneForPoopCount(nextPoopCount)
+        val nextHygiene = if (nextPoopCount == 0) {
+          100
+        } else {
+          min(hygieneCap, base.hygiene + BalanceConfig.HYGIENE_PENALTY_PER_POOP)
+        }
+        val happinessBonus = if (awardCleanHappiness && base.poopCount > 0) {
+          BalanceConfig.CLEAN_HAPPINESS_BONUS
+        } else {
+          0
+        }
         next = base.copy(
-          hygiene = 100,
-          happiness = min(100, base.happiness + 10),
-          poopPresent = false,
-          poopCreatedAtMillis = 0L,
+          hygiene = nextHygiene,
+          happiness = min(100, base.happiness + happinessBonus),
+          poopCount = nextPoopCount,
+          poopCreatedAtMillis = nextPoopCreatedAt,
+          lastPoopAtMillis = if (base.poopCount >= BalanceConfig.MAX_POOP_COUNT) nowMillis else base.lastPoopAtMillis,
           sleeping = false,
-          unconsumedHygieneMs = 0L,
+          unconsumedHygieneMs = if (nextPoopCount == 0) 0L else base.unconsumedHygieneMs,
           unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
         )
-        title = "Mopped up & cleaned ${base.name}'s room"
+        title = if (nextPoopCount == 0) {
+          "Mopped up & cleaned ${base.name}'s room"
+        } else {
+          "Cleaned 1 mess (${nextPoopCount}/${BalanceConfig.MAX_POOP_COUNT} left)"
+        }
       }
 
       PetCareAction.PLAY -> {
@@ -984,13 +1080,40 @@ object StatDecayEngine {
       }
 
       PetCareAction.HEALTH -> {
-        next = base.copy(
-          health = 100,
-          sick = false,
-          energy = min(100, base.energy + 10),
-          sleeping = false,
-        )
-        title = "Gave ${base.name} a healing injection"
+        if (base.sick) {
+          val currentDoses = base.sickDosesRemaining.coerceIn(1, BalanceConfig.MAX_SICK_DOSES)
+          val remainingDoses = (currentDoses - 1).coerceAtLeast(0)
+          if (remainingDoses == 0) {
+            next = base.copy(
+              health = 100,
+              sick = false,
+              sickDosesRemaining = 0,
+              lowHungerSinceMillis = if (base.hunger < BalanceConfig.LOW_HUNGER_THRESHOLD) nowMillis else 0L,
+              poopCreatedAtMillis = if (base.poopCount > 0) nowMillis else 0L,
+              energy = min(100, base.energy + BalanceConfig.HEALTH_ENERGY_BONUS),
+              sleeping = false,
+            )
+            title = "Cured ${base.name} with final dose!"
+          } else {
+            next = base.copy(
+              health = min(100, base.health + BalanceConfig.HEALTH_PER_DOSE),
+              sick = true,
+              sickDosesRemaining = remainingDoses,
+              energy = min(100, base.energy + BalanceConfig.HEALTH_ENERGY_BONUS),
+              sleeping = false,
+            )
+            title = "Gave ${base.name} medicine ($remainingDoses/${BalanceConfig.MAX_SICK_DOSES} left)"
+          }
+        } else {
+          next = base.copy(
+            health = 100,
+            sick = false,
+            sickDosesRemaining = 0,
+            energy = min(100, base.energy + BalanceConfig.HEALTH_ENERGY_BONUS),
+            sleeping = false,
+          )
+          title = "Checked ${base.name}'s health"
+        }
       }
 
       PetCareAction.SLEEP -> {
@@ -1313,7 +1436,7 @@ object PetSitterEngine {
     val base = StatDecayEngine.applyElapsedDecay(snapshot, nowMillis, lastActiveAtMillis)
     val updated = base.copy(
       coins = (base.coins - coinCost).coerceAtLeast(0),
-      poopPresent = false,
+      poopCount = 0,
       poopCreatedAtMillis = 0L,
       lastPoopAtMillis = nowMillis,
       sitterUntilMillis = nowMillis + PetSnapshot.SITTER_DURATION_MILLIS,

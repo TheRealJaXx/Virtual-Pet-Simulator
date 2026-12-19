@@ -44,10 +44,12 @@ class PetLocalCache(private val context: Context) {
     val MUSIC = intPreferencesKey("pet_music")
     val SLEEPING = booleanPreferencesKey("pet_sleeping")
     val POOP_PRESENT = booleanPreferencesKey("pet_poop_present")
+    val POOP_COUNT = intPreferencesKey("pet_poop_count")
     val POOP_CREATED_AT = longPreferencesKey("pet_poop_created_at")
     val LAST_POOP_AT = longPreferencesKey("pet_last_poop_at")
     val LOW_HUNGER_SINCE = longPreferencesKey("pet_low_hunger_since")
     val SICK = booleanPreferencesKey("pet_sick")
+    val SICK_DOSES_REMAINING = intPreferencesKey("pet_sick_doses_remaining")
     val ACCESSORY = stringPreferencesKey("pet_accessory")
     val THEME = stringPreferencesKey("pet_theme")
     val UNLOCKED_ACCESSORIES = stringPreferencesKey("pet_unlocked_accessories_json")
@@ -493,10 +495,12 @@ class PetLocalCache(private val context: Context) {
       prefs[Keys.MUSIC] = snapshot.music
       prefs[Keys.SLEEPING] = snapshot.sleeping
       prefs[Keys.POOP_PRESENT] = snapshot.poopPresent
+      prefs[Keys.POOP_COUNT] = snapshot.poopCount.coerceIn(0, PetSnapshot.MAX_POOP_COUNT)
       prefs[Keys.POOP_CREATED_AT] = snapshot.poopCreatedAtMillis
       prefs[Keys.LAST_POOP_AT] = snapshot.lastPoopAtMillis
       prefs[Keys.LOW_HUNGER_SINCE] = snapshot.lowHungerSinceMillis
       prefs[Keys.SICK] = snapshot.sick
+      prefs[Keys.SICK_DOSES_REMAINING] = snapshot.sickDosesRemaining.coerceIn(0, PetSnapshot.MAX_SICK_DOSES)
       prefs[Keys.ACCESSORY] = snapshot.equippedAccessoryId
       prefs[Keys.THEME] = snapshot.equippedThemeId
       prefs[Keys.CHECKIN_STREAK] = snapshot.checkInStreak
@@ -656,10 +660,12 @@ class PetLocalCache(private val context: Context) {
     prefs[Keys.MUSIC] = snap.music
     prefs[Keys.SLEEPING] = snap.sleeping
     prefs[Keys.POOP_PRESENT] = snap.poopPresent
+    prefs[Keys.POOP_COUNT] = snap.poopCount.coerceIn(0, PetSnapshot.MAX_POOP_COUNT)
     prefs[Keys.POOP_CREATED_AT] = snap.poopCreatedAtMillis
     prefs[Keys.LAST_POOP_AT] = snap.lastPoopAtMillis
     prefs[Keys.LOW_HUNGER_SINCE] = snap.lowHungerSinceMillis
     prefs[Keys.SICK] = snap.sick
+    prefs[Keys.SICK_DOSES_REMAINING] = snap.sickDosesRemaining.coerceIn(0, PetSnapshot.MAX_SICK_DOSES)
     prefs[Keys.ACCESSORY] = snap.equippedAccessoryId
     prefs[Keys.THEME] = snap.equippedThemeId
     prefs[Keys.UNLOCKED_ACCESSORIES] = JSONArray(profile.unlockedAccessories).toString()
@@ -742,11 +748,13 @@ class PetLocalCache(private val context: Context) {
     put("education", p.education)
     put("music", p.music)
     put("sleeping", p.sleeping)
-    put("poopPresent", p.poopPresent)
+    put("poopPresent", p.poopCount > 0L || p.poopPresent)
+    put("poopCount", if (p.poopCount <= 0L && p.poopPresent) 1L else p.poopCount.coerceIn(0L, PetSnapshot.MAX_POOP_COUNT.toLong()))
     put("poopCreatedAtMillis", p.poopCreatedAtMillis)
     put("lastPoopAtMillis", p.lastPoopAtMillis)
     put("lowHungerSinceMillis", p.lowHungerSinceMillis)
     put("sick", p.sick)
+    put("sickDosesRemaining", if (p.sick && p.sickDosesRemaining <= 0L) 1L else p.sickDosesRemaining.coerceIn(0L, PetSnapshot.MAX_SICK_DOSES.toLong()))
     put("equippedAccessoryId", p.equippedAccessoryId)
     put("unlockedAccessories", JSONArray(p.unlockedAccessories))
     put("equippedThemeId", p.equippedThemeId)
@@ -791,10 +799,22 @@ class PetLocalCache(private val context: Context) {
       music = obj.optLong("music", 0L),
       sleeping = obj.optBoolean("sleeping", false),
       poopPresent = obj.optBoolean("poopPresent", false),
+      poopCount = obj.optLong("poopCount", -1L).let { raw ->
+        if (raw >= 0L) raw.coerceIn(0L, PetSnapshot.MAX_POOP_COUNT.toLong())
+        else if (obj.optBoolean("poopPresent", false)) 1L else 0L
+      },
       poopCreatedAtMillis = obj.optLong("poopCreatedAtMillis", 0L),
       lastPoopAtMillis = obj.optLong("lastPoopAtMillis", now),
       lowHungerSinceMillis = obj.optLong("lowHungerSinceMillis", 0L),
       sick = obj.optBoolean("sick", false),
+      sickDosesRemaining = obj.optLong("sickDosesRemaining", -1L).let { raw ->
+        val isSick = obj.optBoolean("sick", false)
+        when {
+          raw >= 0L -> raw.coerceIn(0L, PetSnapshot.MAX_SICK_DOSES.toLong())
+          isSick -> 1L
+          else -> 0L
+        }
+      },
       equippedAccessoryId = obj.optString("equippedAccessoryId", ""),
       unlockedAccessories = unlockedAcc,
       equippedThemeId = obj.optString("equippedThemeId", "COTTAGE_DAY").ifBlank { "COTTAGE_DAY" },
@@ -831,10 +851,12 @@ class PetLocalCache(private val context: Context) {
       music = snap.music.toLong(),
       sleeping = snap.sleeping,
       poopPresent = snap.poopPresent,
+      poopCount = snap.poopCount.toLong(),
       poopCreatedAtMillis = snap.poopCreatedAtMillis,
       lastPoopAtMillis = snap.lastPoopAtMillis,
       lowHungerSinceMillis = snap.lowHungerSinceMillis,
       sick = snap.sick,
+      sickDosesRemaining = snap.sickDosesRemaining.toLong(),
       equippedAccessoryId = snap.equippedAccessoryId,
       unlockedAccessories = parseStringList(this[Keys.UNLOCKED_ACCESSORIES]),
       equippedThemeId = snap.equippedThemeId,
@@ -864,11 +886,22 @@ class PetLocalCache(private val context: Context) {
     education = this[Keys.EDUCATION] ?: 50,
     music = this[Keys.MUSIC] ?: 50,
     sleeping = this[Keys.SLEEPING] ?: false,
-    poopPresent = this[Keys.POOP_PRESENT] ?: false,
+    poopCount = (this[Keys.POOP_COUNT] ?: -1).let { raw ->
+      if (raw >= 0) raw.coerceIn(0, PetSnapshot.MAX_POOP_COUNT)
+      else if (this[Keys.POOP_PRESENT] == true) 1 else 0
+    },
     poopCreatedAtMillis = this[Keys.POOP_CREATED_AT] ?: 0L,
     lastPoopAtMillis = this[Keys.LAST_POOP_AT] ?: 0L,
     lowHungerSinceMillis = this[Keys.LOW_HUNGER_SINCE] ?: 0L,
     sick = this[Keys.SICK] ?: false,
+    sickDosesRemaining = (this[Keys.SICK_DOSES_REMAINING] ?: -1).let { raw ->
+      val isSick = this[Keys.SICK] == true
+      when {
+        raw >= 0 -> raw.coerceIn(0, PetSnapshot.MAX_SICK_DOSES)
+        isSick -> 1
+        else -> 0
+      }
+    },
     equippedAccessoryId = this[Keys.ACCESSORY] ?: "",
     equippedThemeId = this[Keys.THEME] ?: "COTTAGE_DAY",
     checkInStreak = this[Keys.CHECKIN_STREAK] ?: 0,

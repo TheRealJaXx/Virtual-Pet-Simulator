@@ -4,6 +4,7 @@ import com.aistudio.pocketpal.shared.AccessoryCatalog
 import com.aistudio.pocketpal.shared.AdClaimQuotaEngine
 import com.aistudio.pocketpal.shared.AlbumEngine
 import com.aistudio.pocketpal.shared.AlbumState
+import com.aistudio.pocketpal.shared.BalanceConfig
 import com.aistudio.pocketpal.shared.DailyCheckInEngine
 import com.aistudio.pocketpal.shared.EconomyConfig
 import com.aistudio.pocketpal.shared.EvolutionStage
@@ -37,8 +38,9 @@ class ExampleUnitTest {
       stage = EvolutionStage.BABY,
       coins = 40,
       hunger = 50,
-      poopPresent = true,
+      poopCount = 1,
       sick = true,
+      sickDosesRemaining = 1,
       health = 35,
       education = 40,
       music = 40,
@@ -214,8 +216,8 @@ class ExampleUnitTest {
     val start = 10_000_000_000L
     val petWithPoop = PetSnapshot(
       stage = EvolutionStage.BABY,
-      hunger = 80,
-      poopPresent = true,
+      hunger = 100,
+      poopCount = 1,
       poopCreatedAtMillis = start,
       lastPoopAtMillis = start,
       createdAtMillis = start,
@@ -225,9 +227,10 @@ class ExampleUnitTest {
     val atEightyNine = StatDecayEngine.applyElapsedDecay(petWithPoop, start + 89L * 60_000L)
     assertFalse("Poop < 90 minutes must not make pet sick", atEightyNine.sick)
 
-    // After 91 minutes while active -> sick
+    // After 91 minutes while active -> sick (1 dose)
     val atNinetyOne = StatDecayEngine.applyElapsedDecay(petWithPoop, start + 91L * 60_000L)
     assertTrue("Poop > 90 minutes while active should make pet sick", atNinetyOne.sick)
+    assertEquals(1, atNinetyOne.sickDosesRemaining)
 
     // Overnight absence: user closes app right as poop spawns, sleeps 8 hours -> NOT sick from absence alone
     val afterOvernight = StatDecayEngine.applyElapsedDecay(
@@ -246,16 +249,19 @@ class ExampleUnitTest {
     assertTrue("20m in-use exposure + 90m capped absence should trigger sickness", ignoredThenAway.sick)
 
     // Poop spawning from scratch over 8 hours
-    val cleanPet = petWithPoop.copy(poopPresent = false, poopCreatedAtMillis = 0L)
+    val cleanPet = petWithPoop.copy(poopCount = 0, poopCreatedAtMillis = 0L)
     val spawned = StatDecayEngine.applyElapsedDecay(cleanPet, start + 8 * 3_600_000L)
     assertTrue("Poop should spawn within 8 hours", spawned.poopPresent)
+    assertTrue(spawned.poopCount >= 1)
 
     val cleaned = StatDecayEngine.applyCareAction(atNinetyOne, PetCareAction.CLEAN, start + 92L * 60_000L).updated
+    assertEquals(0, cleaned.poopCount)
     assertFalse(cleaned.poopPresent)
     assertTrue("Cleaning poop alone does not cure existing sickness", cleaned.sick)
 
     val healed = StatDecayEngine.applyCareAction(cleaned, PetCareAction.HEALTH, start + 93L * 60_000L).updated
     assertFalse(healed.sick)
+    assertEquals(0, healed.sickDosesRemaining)
     assertEquals(100, healed.health)
   }
 
@@ -384,7 +390,7 @@ class ExampleUnitTest {
     val hungryPet = PetSnapshot(name = "Pip", stage = EvolutionStage.BABY, hunger = 35)
     assertNotNull(PetNotificationPolicy.evaluateAlert(hungryPet, 0L, now))
 
-    val happyPet = PetSnapshot(name = "Pip", stage = EvolutionStage.BABY, hunger = 80, poopPresent = false, sick = false)
+    val happyPet = PetSnapshot(name = "Pip", stage = EvolutionStage.BABY, hunger = 80, poopCount = 0, sick = false)
     assertNull(PetNotificationPolicy.evaluateAlert(happyPet, 0L, now))
   }
 
@@ -411,7 +417,7 @@ class ExampleUnitTest {
     val satisfiedPet = PetSnapshot(
       stage = EvolutionStage.BABY,
       hunger = 95,
-      poopPresent = false,
+      poopCount = 0,
       sick = false,
       education = 96,
       music = 96,
@@ -526,7 +532,7 @@ class ExampleUnitTest {
       happiness = 100,
       energy = 100,
       health = 100,
-      poopPresent = false,
+      poopCount = 0,
       lastPoopAtMillis = start,
       createdAtMillis = start,
       updatedAtMillis = start,
@@ -607,8 +613,9 @@ class ExampleUnitTest {
       stage = EvolutionStage.BABY,
       coins = 100,
       hunger = 10,
-      poopPresent = true,
+      poopCount = 1,
       sick = true,
+      sickDosesRemaining = 1,
       sitterUntilMillis = start + PetSnapshot.SITTER_DURATION_MILLIS,
       sitterHiresToday = 1,
       sitterHireEpochDay = 500,
@@ -794,4 +801,132 @@ class ExampleUnitTest {
     assertEquals(400, RoomThemeCatalog.findById("LANTERN_GARDEN").priceCoins)
     assertEquals(650, RoomThemeCatalog.findById("CLOUD_SANCTUARY").priceCoins)
   }
+
+  @Test
+  fun stageHungerRatesReachHungryThresholdAtExpectedHours() {
+    val start = 50_000_000_000L
+    val hour = BalanceConfig.MILLIS_PER_HOUR
+
+    val baby = PetSnapshot(
+      stage = EvolutionStage.BABY,
+      hunger = 100,
+      lastPoopAtMillis = start + 24L * hour,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+    val teen = baby.copy(stage = EvolutionStage.TEEN)
+    val adult = baby.copy(stage = EvolutionStage.ADULT)
+
+    assertEquals(10.0f, BalanceConfig.HUNGER_DECAY_BABY_PER_HOUR, 0.001f)
+    assertEquals(8.0f, BalanceConfig.HUNGER_DECAY_TEEN_PER_HOUR, 0.001f)
+    assertEquals(6.0f, BalanceConfig.HUNGER_DECAY_ADULT_PER_HOUR, 0.001f)
+
+    // At exactly 6h / 7.5h / 10h hunger is 40; shortly past each threshold hunger drops < 40.
+    assertEquals(40, StatDecayEngine.applyElapsedDecay(baby, start + 6L * hour).hunger)
+    assertTrue(StatDecayEngine.applyElapsedDecay(baby, start + (6L * hour) + 6L * BalanceConfig.MILLIS_PER_MINUTE).hunger < 40)
+
+    assertEquals(40, StatDecayEngine.applyElapsedDecay(teen, start + (7L * hour) + 30L * BalanceConfig.MILLIS_PER_MINUTE).hunger)
+    assertTrue(StatDecayEngine.applyElapsedDecay(teen, start + (7L * hour) + 38L * BalanceConfig.MILLIS_PER_MINUTE).hunger < 40)
+
+    assertEquals(40, StatDecayEngine.applyElapsedDecay(adult, start + 10L * hour).hunger)
+    assertTrue(StatDecayEngine.applyElapsedDecay(adult, start + (10L * hour) + 10L * BalanceConfig.MILLIS_PER_MINUTE).hunger < 40)
+
+    // Food snacks/drinks fall in ~25..35 base range and restore ~100 within ~2-3 snacks.
+    for (food in FoodCatalog.items) {
+      assertTrue("Food ${food.id} hungerGain ${food.hungerGain} should be 25..35", food.hungerGain in 25..35)
+    }
+  }
+
+  @Test
+  fun sleepingHungerDecayIsTwentyFivePercentOfAwakeRate() {
+    val start = 60_000_000_000L
+    val fourHours = 4L * BalanceConfig.MILLIS_PER_HOUR
+
+    val awakeBaby = PetSnapshot(
+      stage = EvolutionStage.BABY,
+      hunger = 100,
+      sleeping = false,
+      lastPoopAtMillis = start + 24L * BalanceConfig.MILLIS_PER_HOUR,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+    val sleepingBaby = awakeBaby.copy(sleeping = true)
+
+    val awakeDrop = 100 - StatDecayEngine.applyElapsedDecay(awakeBaby, start + fourHours).hunger
+    val sleepDrop = 100 - StatDecayEngine.applyElapsedDecay(sleepingBaby, start + fourHours).hunger
+
+    assertEquals(40, awakeDrop)
+    assertEquals(10, sleepDrop)
+    assertEquals(0.25, sleepDrop.toDouble() / awakeDrop.toDouble(), 0.001)
+  }
+
+  @Test
+  fun sevenDayAbsenceCapsAtFourPoopsAndThreeMedicineDoses() {
+    val start = 70_000_000_000L
+    val sevenDays = 7L * BalanceConfig.MILLIS_PER_DAY
+    val initial = PetSnapshot(
+      stage = EvolutionStage.BABY,
+      hunger = 100,
+      hygiene = 100,
+      happiness = 80,
+      energy = 100,
+      health = 100,
+      poopCount = 0,
+      sick = false,
+      sickDosesRemaining = 0,
+      lastPoopAtMillis = start,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+
+    val after7Days = StatDecayEngine.applyElapsedDecay(initial, start + sevenDays)
+    assertEquals("7-day absence must produce exactly 4 poops", 4, after7Days.poopCount)
+    assertTrue(after7Days.poopPresent)
+    assertTrue("7-day absence must make pet sick", after7Days.sick)
+    assertEquals("7-day absence must escalate to 3 medicine doses", 3, after7Days.sickDosesRemaining)
+    assertTrue("Hygiene must be capped at <= 40 with 4 poops", after7Days.hygiene <= 40)
+
+    // Exactly 4 CLEAN actions clear all poops; happiness bonus only on first clear.
+    var cur = after7Days
+    val happinessBeforeClean = cur.happiness
+    var t = start + sevenDays
+    for (step in 1..4) {
+      t += 1_500L
+      cur = StatDecayEngine.applyCareAction(
+        snapshot = cur,
+        action = PetCareAction.CLEAN,
+        nowMillis = t,
+        awardCleanHappiness = (step == 1),
+      ).updated
+      assertEquals("After clean #$step poopCount must be ${4 - step}", 4 - step, cur.poopCount)
+      if (step < 4) {
+        assertTrue("Hygiene must not jump to 100 until all poops are cleared", cur.hygiene < 100)
+      }
+    }
+    assertEquals(0, cur.poopCount)
+    assertEquals(100, cur.hygiene)
+    assertEquals(happinessBeforeClean + BalanceConfig.CLEAN_HAPPINESS_BONUS, cur.happiness)
+
+    // Cleaning did not cure sickness.
+    assertTrue(cur.sick)
+    assertEquals(3, cur.sickDosesRemaining)
+
+    // Exactly 3 HEALTH actions cure the pet and restore health to 100.
+    for (dose in 1..3) {
+      t += 1_500L
+      cur = StatDecayEngine.applyCareAction(
+        snapshot = cur,
+        action = PetCareAction.HEALTH,
+        nowMillis = t,
+      ).updated
+      assertEquals("After dose #$dose remaining must be ${3 - dose}", 3 - dose, cur.sickDosesRemaining)
+      if (dose < 3) {
+        assertTrue("Pet must stay sick until final dose", cur.sick)
+      }
+    }
+    assertFalse("Pet must be cured after exactly 3 doses", cur.sick)
+    assertEquals(0, cur.sickDosesRemaining)
+    assertEquals(100, cur.health)
+  }
 }
+

@@ -256,10 +256,20 @@ class PetViewModel(
     }
   }
 
-  fun performCare(action: PetCareAction, activeRequest: PetRequest? = null) {
+  fun performCare(
+    action: PetCareAction,
+    activeRequest: PetRequest? = null,
+    awardCleanHappiness: Boolean = true,
+  ) {
     val pet = resolveActivePet() ?: return
     viewModelScope.launch {
-      val res = repository.performCareAction(currentUserId, pet, action, activeRequest)
+      val res = repository.performCareAction(
+        userId = currentUserId,
+        currentPet = pet,
+        action = action,
+        activeRequest = activeRequest,
+        awardCleanHappiness = awardCleanHappiness,
+      )
       res.onSuccess { wrapped ->
         val outcome = wrapped.outcome
         val popup = if (wrapped.requestBonusCoins > 0) {

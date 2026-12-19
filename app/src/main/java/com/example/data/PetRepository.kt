@@ -361,10 +361,12 @@ class PetRepository(
         music = 0L,
         sleeping = false,
         poopPresent = false,
+        poopCount = 0L,
         poopCreatedAtMillis = 0L,
         lastPoopAtMillis = nowMillis,
         lowHungerSinceMillis = 0L,
         sick = false,
+        sickDosesRemaining = 0L,
         equippedAccessoryId = "",
         unlockedAccessories = emptyList(),
         equippedThemeId = "COTTAGE_DAY",
@@ -433,10 +435,12 @@ class PetRepository(
               "music" to s.music.toLong(),
               "sleeping" to false,
               "poopPresent" to false,
+              "poopCount" to 0L,
               "poopCreatedAtMillis" to 0L,
               "lastPoopAtMillis" to s.lastPoopAtMillis,
               "lowHungerSinceMillis" to s.lowHungerSinceMillis,
               "sick" to false,
+              "sickDosesRemaining" to 0L,
               "updatedAt" to FieldValue.serverTimestamp(),
             )
           )
@@ -481,6 +485,7 @@ class PetRepository(
     currentPet: PetProfile,
     action: PetCareAction,
     activeRequest: PetRequest?,
+    awardCleanHappiness: Boolean,
   ): Result<CareResultWithBonus> {
     val slotId = slotDocId(currentPet.docId)
     val path = "users/$userId/pet/$slotId"
@@ -494,6 +499,7 @@ class PetRepository(
         action = action,
         nowMillis = virtualNow,
         lastActiveAtMillis = lastActiveAt,
+        awardCleanHappiness = awardCleanHappiness,
       )
       val matchedReq = PetRequestEngine.matchesCareAction(activeRequest, action, virtualNow)
       val reqBonusCoins = if (matchedReq) EconomyConfig.REQUEST_REWARD_COINS else 0
@@ -526,10 +532,12 @@ class PetRepository(
           "music" to s.music.toLong(),
           "sleeping" to s.sleeping,
           "poopPresent" to s.poopPresent,
+          "poopCount" to s.poopCount.toLong(),
           "poopCreatedAtMillis" to s.poopCreatedAtMillis,
           "lastPoopAtMillis" to s.lastPoopAtMillis,
           "lowHungerSinceMillis" to s.lowHungerSinceMillis,
           "sick" to s.sick,
+          "sickDosesRemaining" to s.sickDosesRemaining.toLong(),
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
         path = path,
@@ -644,10 +652,12 @@ class PetRepository(
           "health" to s.health.toLong(),
           "sleeping" to s.sleeping,
           "poopPresent" to s.poopPresent,
+          "poopCount" to s.poopCount.toLong(),
           "poopCreatedAtMillis" to s.poopCreatedAtMillis,
           "lastPoopAtMillis" to s.lastPoopAtMillis,
           "lowHungerSinceMillis" to s.lowHungerSinceMillis,
           "sick" to s.sick,
+          "sickDosesRemaining" to s.sickDosesRemaining.toLong(),
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
         path = path,
@@ -1127,10 +1137,12 @@ class PetRepository(
           "happiness" to s.happiness.toLong(),
           "health" to s.health.toLong(),
           "poopPresent" to s.poopPresent,
+          "poopCount" to s.poopCount.toLong(),
           "poopCreatedAtMillis" to s.poopCreatedAtMillis,
           "lastPoopAtMillis" to s.lastPoopAtMillis,
           "lowHungerSinceMillis" to s.lowHungerSinceMillis,
           "sick" to s.sick,
+          "sickDosesRemaining" to s.sickDosesRemaining.toLong(),
           "sitterUntilMillis" to s.sitterUntilMillis,
           "sitterHiresToday" to s.sitterHiresToday.toLong(),
           "sitterHireEpochDay" to s.sitterHireEpochDay.toLong(),
@@ -1351,10 +1363,12 @@ class PetRepository(
     return try {
       val uid = requireUserId(userId)
       val nextHealth = if (sick) minOf(currentPet.health, 45L).coerceAtLeast(0L) else 100L
+      val nextDoses = if (sick) 1L else 0L
       fireUpdate(
         docRef = db.collection("users").document(uid).collection("pet").document(slotId),
         fields = mapOf(
           "sick" to sick,
+          "sickDosesRemaining" to nextDoses,
           "health" to nextHealth,
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
@@ -1362,7 +1376,13 @@ class PetRepository(
       )
       if (slotId == PET_DOC_ID) {
         val bakedOffset = localCache.readBakedOffsetMillis()
-        syncSurfaces(currentPet.toSnapshot(bakedOffset).copy(sick = sick, health = nextHealth.toInt()))
+        syncSurfaces(
+          currentPet.toSnapshot(bakedOffset).copy(
+            sick = sick,
+            sickDosesRemaining = nextDoses.toInt(),
+            health = nextHealth.toInt(),
+          )
+        )
       }
       Result.success(Unit)
     } catch (e: CancellationException) {

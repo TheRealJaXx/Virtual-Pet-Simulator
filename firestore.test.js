@@ -333,3 +333,25 @@ test("Economy settings: owner can read/write economy doc, new shop items and act
     );
   }
 });
+
+test("Care rebalance fields: valid poopCount (0..4) and sickDosesRemaining (0..3) succeed, out-of-bounds fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const petRef = aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("primary");
+  await assertSucceeds(petRef.set(validPetPayload(ALICE_UID)));
+
+  await assertSucceeds(
+    petRef.update({
+      poopPresent: true,
+      poopCount: 4,
+      sick: true,
+      sickDosesRemaining: 3,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(petRef.update({ poopCount: 5, updatedAt: new Date(Date.now() - 300) }));
+  await assertFails(petRef.update({ poopCount: -1, updatedAt: new Date(Date.now() - 300) }));
+  await assertFails(petRef.update({ sickDosesRemaining: 4, updatedAt: new Date(Date.now() - 300) }));
+  await assertFails(petRef.update({ sickDosesRemaining: -1, updatedAt: new Date(Date.now() - 300) }));
+});
+

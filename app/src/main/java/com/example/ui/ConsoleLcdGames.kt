@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aistudio.pocketpal.shared.BalanceConfig
 import com.aistudio.pocketpal.shared.MiniGameEngine
 import com.aistudio.pocketpal.shared.MiniGameQuota
 import com.aistudio.pocketpal.shared.MiniGameQuotaStatus
@@ -136,6 +137,34 @@ internal fun StatsViewerLcd(
         1 -> {
           LcdStatBarRow(label = "Hygiene", value = snapshot.hygiene)
           LcdStatBarRow(label = "Health", value = snapshot.health)
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("stats_poop_medicine_row"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Poop ${snapshot.poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)}/${BalanceConfig.MAX_POOP_COUNT}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (snapshot.poopCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+              )
+              Text(
+                text = "Medicine ${snapshot.sickDosesRemaining.coerceIn(0, BalanceConfig.MAX_SICK_DOSES)}/${BalanceConfig.MAX_SICK_DOSES}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (snapshot.sick) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
         }
         2 -> {
           LcdStatBarRow(label = "Happiness", value = snapshot.happiness)

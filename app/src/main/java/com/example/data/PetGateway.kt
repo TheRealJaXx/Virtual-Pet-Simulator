@@ -53,6 +53,7 @@ interface PetGateway {
     currentPet: PetProfile,
     action: PetCareAction,
     activeRequest: PetRequest? = null,
+    awardCleanHappiness: Boolean = true,
   ): Result<CareResultWithBonus>
 
   suspend fun feedPet(

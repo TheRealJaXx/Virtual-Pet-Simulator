@@ -94,15 +94,19 @@
         },
         "poopPresent": {
           "type": "boolean",
-          "description": "Whether uncleaned poop is currently on the habitat floor."
+          "description": "Derived backward-compatibility flag indicating poopCount > 0."
+        },
+        "poopCount": {
+          "type": "integer",
+          "description": "Number of uncleaned poops on the habitat floor (0 to 4)."
         },
         "poopCreatedAtMillis": {
           "type": "integer",
-          "description": "Epoch millis when the current poop spawned (0 when clean)."
+          "description": "Epoch millis when the oldest uncleaned poop spawned (0 when clean)."
         },
         "lastPoopAtMillis": {
           "type": "integer",
-          "description": "Epoch millis of the most recent poop spawn for 3-5x/day pacing."
+          "description": "Epoch millis of the most recent poop spawn for 5-7h pacing."
         },
         "lowHungerSinceMillis": {
           "type": "integer",
@@ -110,7 +114,11 @@
         },
         "sick": {
           "type": "boolean",
-          "description": "Whether the pet is currently sick and needs a Health injection."
+          "description": "Whether the pet is currently sick and needs medicine doses."
+        },
+        "sickDosesRemaining": {
+          "type": "integer",
+          "description": "Remaining medicine doses required to cure sickness (0 to 3)."
         },
         "sitterUntilMillis": {
           "type": "integer",

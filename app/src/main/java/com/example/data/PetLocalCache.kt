@@ -66,6 +66,19 @@ class PetLocalCache(private val context: Context) {
     val LOCAL_PIN_HASH = stringPreferencesKey("local_reset_pin_hash")
     val DEV_TIME_OFFSET_MILLIS = longPreferencesKey("dev_time_offset_millis")
     val DEV_BAKED_OFFSET_MILLIS = longPreferencesKey("dev_baked_offset_millis")
+    val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+    val NOTIFICATIONS_PROMPTED = booleanPreferencesKey("notifications_prompted")
+    val NOTIF_LAST_DAY = intPreferencesKey("notif_last_day")
+    val NOTIF_COUNT_TODAY = intPreferencesKey("notif_count_today")
+    val LAST_ACTIVE_AT_MILLIS = longPreferencesKey("last_active_at_millis")
+    val MINI_GAME_PLAYS_JSON = stringPreferencesKey("mini_game_plays_json")
+    val UNCONSUMED_DECAY_JSON = stringPreferencesKey("unconsumed_decay_json")
+    val SITTER_UNTIL_MILLIS = longPreferencesKey("pet_sitter_until_millis")
+    val SITTER_HIRES_TODAY = intPreferencesKey("pet_sitter_hires_today")
+    val SITTER_HIRE_EPOCH_DAY = intPreferencesKey("pet_sitter_hire_epoch_day")
+    val SITTER_EXPIRED_SEEN_JSON = stringPreferencesKey("sitter_expired_seen_json")
+    val ECONOMY_STATE_JSON = stringPreferencesKey("economy_state_json")
+    val PET_REQUESTS_JSON = stringPreferencesKey("pet_requests_json")
   }
 
   private fun eggStartKey(slotId: String): Preferences.Key<Long> =
@@ -99,6 +112,254 @@ class PetLocalCache(private val context: Context) {
     val clean = normalizeSlotId(slotId)
     context.petCacheStore.edit { prefs ->
       prefs[Keys.ACTIVE_SLOT_ID] = clean
+    }
+  }
+
+  val notificationsEnabledFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
+    prefs[Keys.NOTIFICATIONS_ENABLED] ?: true
+  }
+
+  suspend fun isNotificationsEnabled(): Boolean =
+    context.petCacheStore.data.first()[Keys.NOTIFICATIONS_ENABLED] ?: true
+
+  suspend fun setNotificationsEnabled(enabled: Boolean) {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.NOTIFICATIONS_ENABLED] = enabled
+    }
+  }
+
+  suspend fun wasNotificationsPrompted(): Boolean =
+    context.petCacheStore.data.first()[Keys.NOTIFICATIONS_PROMPTED] ?: false
+
+  suspend fun markNotificationsPrompted() {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.NOTIFICATIONS_PROMPTED] = true
+    }
+  }
+
+  suspend fun readNotificationDailyCount(todayEpochDay: Int): Int {
+    val prefs = context.petCacheStore.data.first()
+    val lastDay = prefs[Keys.NOTIF_LAST_DAY] ?: 0
+    return if (lastDay == todayEpochDay) (prefs[Keys.NOTIF_COUNT_TODAY] ?: 0) else 0
+  }
+
+  suspend fun recordNotificationSent(todayEpochDay: Int) {
+    context.petCacheStore.edit { prefs ->
+      val lastDay = prefs[Keys.NOTIF_LAST_DAY] ?: 0
+      val nextCount = if (lastDay == todayEpochDay) (prefs[Keys.NOTIF_COUNT_TODAY] ?: 0) + 1 else 1
+      prefs[Keys.NOTIF_LAST_DAY] = todayEpochDay
+      prefs[Keys.NOTIF_COUNT_TODAY] = nextCount
+    }
+  }
+
+  suspend fun readLastActiveAtMillis(): Long =
+    context.petCacheStore.data.first()[Keys.LAST_ACTIVE_AT_MILLIS] ?: 0L
+
+  suspend fun setLastActiveAtMillis(millis: Long) {
+    if (millis <= 0L) return
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.LAST_ACTIVE_AT_MILLIS] = millis
+    }
+  }
+
+  suspend fun readLastSeenExpiredSitterMillis(slotId: String): Long {
+    val raw = context.petCacheStore.data.first()[Keys.SITTER_EXPIRED_SEEN_JSON] ?: return 0L
+    return try {
+      JSONObject(raw).optLong(normalizeSlotId(slotId), 0L).coerceAtLeast(0L)
+    } catch (_: Exception) {
+      0L
+    }
+  }
+
+  suspend fun markExpiredSitterSeen(slotId: String, sitterUntilMillis: Long) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val root = try {
+        prefs[Keys.SITTER_EXPIRED_SEEN_JSON]?.let { JSONObject(it) } ?: JSONObject()
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      val existing = root.optLong(cleanSlot, 0L)
+      if (sitterUntilMillis > existing) {
+        root.put(cleanSlot, sitterUntilMillis)
+        prefs[Keys.SITTER_EXPIRED_SEEN_JSON] = root.toString()
+      }
+    }
+  }
+
+  val economyStateFlow: Flow<EconomyState> = context.petCacheStore.data.map { prefs ->
+    EconomyCodec.fromJsonString(prefs[Keys.ECONOMY_STATE_JSON])
+  }
+
+  suspend fun readEconomyState(): EconomyState =
+    EconomyCodec.fromJsonString(context.petCacheStore.data.first()[Keys.ECONOMY_STATE_JSON])
+
+  suspend fun saveEconomyState(state: EconomyState) {
+    context.petCacheStore.edit { prefs ->
+      prefs[Keys.ECONOMY_STATE_JSON] = EconomyCodec.toJsonString(state)
+    }
+  }
+
+  val petRequestsFlow: Flow<Map<String, PetRequestSlotState>> = context.petCacheStore.data.map { prefs ->
+    parsePetRequests(prefs[Keys.PET_REQUESTS_JSON])
+  }
+
+  suspend fun readPetRequestSlot(slotId: String): PetRequestSlotState {
+    val raw = context.petCacheStore.data.first()[Keys.PET_REQUESTS_JSON]
+    return parsePetRequests(raw)[normalizeSlotId(slotId)] ?: PetRequestSlotState()
+  }
+
+  suspend fun savePetRequestSlot(slotId: String, slotState: PetRequestSlotState) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val root = try {
+        prefs[Keys.PET_REQUESTS_JSON]?.let { JSONObject(it) } ?: JSONObject()
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      val entry = JSONObject().apply {
+        put("nextAt", slotState.nextRequestAtMillis.coerceAtLeast(0L))
+        EconomyCodec.encodeRequest(slotState.activeRequest)?.let { put("active", it) }
+      }
+      root.put(cleanSlot, entry)
+      prefs[Keys.PET_REQUESTS_JSON] = root.toString()
+    }
+  }
+
+  suspend fun clearPetRequestSlot(slotId: String) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val root = try {
+        prefs[Keys.PET_REQUESTS_JSON]?.let { JSONObject(it) } ?: JSONObject()
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      root.remove(cleanSlot)
+      prefs[Keys.PET_REQUESTS_JSON] = root.toString()
+    }
+  }
+
+  private fun parsePetRequests(raw: String?): Map<String, PetRequestSlotState> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return try {
+      val root = JSONObject(raw)
+      val out = linkedMapOf<String, PetRequestSlotState>()
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val key = keys.next()
+        val obj = root.optJSONObject(key) ?: continue
+        out[normalizeSlotId(key)] = PetRequestSlotState(
+          activeRequest = EconomyCodec.decodeRequest(obj.optJSONObject("active")),
+          nextRequestAtMillis = obj.optLong("nextAt", 0L).coerceAtLeast(0L),
+        )
+      }
+      out
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  data class UnconsumedDecay(
+    val hungerMs: Long = 0L,
+    val hygieneMs: Long = 0L,
+    val happinessMs: Long = 0L,
+    val energyMs: Long = 0L,
+  )
+
+  suspend fun readUnconsumedDecay(slotId: String): UnconsumedDecay {
+    val raw = context.petCacheStore.data.first()[Keys.UNCONSUMED_DECAY_JSON] ?: return UnconsumedDecay()
+    return try {
+      val root = JSONObject(raw)
+      val obj = root.optJSONObject(normalizeSlotId(slotId)) ?: return UnconsumedDecay()
+      UnconsumedDecay(
+        hungerMs = obj.optLong("h", 0L).coerceAtLeast(0L),
+        hygieneMs = obj.optLong("y", 0L).coerceAtLeast(0L),
+        happinessMs = obj.optLong("p", 0L).coerceAtLeast(0L),
+        energyMs = obj.optLong("e", 0L).coerceAtLeast(0L),
+      )
+    } catch (_: Exception) {
+      UnconsumedDecay()
+    }
+  }
+
+  suspend fun saveUnconsumedDecay(slotId: String, snapshot: PetSnapshot) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val root = try {
+        prefs[Keys.UNCONSUMED_DECAY_JSON]?.let { JSONObject(it) } ?: JSONObject()
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      root.put(
+        cleanSlot,
+        JSONObject().apply {
+          put("h", snapshot.unconsumedHungerMs.coerceAtLeast(0L))
+          put("y", snapshot.unconsumedHygieneMs.coerceAtLeast(0L))
+          put("p", snapshot.unconsumedHappinessMs.coerceAtLeast(0L))
+          put("e", snapshot.unconsumedEnergyMs.coerceAtLeast(0L))
+        },
+      )
+      prefs[Keys.UNCONSUMED_DECAY_JSON] = root.toString()
+    }
+  }
+
+  suspend fun clearUnconsumedDecay(slotId: String) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val root = try {
+        prefs[Keys.UNCONSUMED_DECAY_JSON]?.let { JSONObject(it) } ?: JSONObject()
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      root.remove(cleanSlot)
+      prefs[Keys.UNCONSUMED_DECAY_JSON] = root.toString()
+    }
+  }
+
+  val miniGamePlayTimestampsFlow: Flow<Map<String, List<Long>>> = context.petCacheStore.data.map { prefs ->
+    parseMiniGamePlays(prefs[Keys.MINI_GAME_PLAYS_JSON])
+  }
+
+  suspend fun readMiniGamePlayTimestamps(slotId: String): List<Long> {
+    val raw = context.petCacheStore.data.first()[Keys.MINI_GAME_PLAYS_JSON]
+    return parseMiniGamePlays(raw)[normalizeSlotId(slotId)].orEmpty()
+  }
+
+  suspend fun recordMiniGamePlay(slotId: String, nowMillis: Long) {
+    val cleanSlot = normalizeSlotId(slotId)
+    context.petCacheStore.edit { prefs ->
+      val map = parseMiniGamePlays(prefs[Keys.MINI_GAME_PLAYS_JSON]).toMutableMap()
+      val pruned = com.aistudio.pocketpal.shared.MiniGameQuota.prune(
+        map[cleanSlot].orEmpty(),
+        nowMillis,
+      ).toMutableList()
+      pruned.add(nowMillis)
+      map[cleanSlot] = pruned
+      val root = JSONObject()
+      for ((k, list) in map) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        root.put(k, arr)
+      }
+      prefs[Keys.MINI_GAME_PLAYS_JSON] = root.toString()
+    }
+  }
+
+  private fun parseMiniGamePlays(raw: String?): Map<String, List<Long>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return try {
+      val root = JSONObject(raw)
+      val out = linkedMapOf<String, List<Long>>()
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val key = keys.next()
+        val arr = root.optJSONArray(key) ?: continue
+        out[normalizeSlotId(key)] = List(arr.length()) { idx -> arr.optLong(idx, 0L) }
+          .filter { it > 0L }
+      }
+      out
+    } catch (_: Exception) {
+      emptyMap()
     }
   }
 
@@ -240,6 +501,9 @@ class PetLocalCache(private val context: Context) {
       prefs[Keys.THEME] = snapshot.equippedThemeId
       prefs[Keys.CHECKIN_STREAK] = snapshot.checkInStreak
       prefs[Keys.CHECKIN_DAY] = snapshot.lastCheckInEpochDay
+      prefs[Keys.SITTER_UNTIL_MILLIS] = snapshot.sitterUntilMillis
+      prefs[Keys.SITTER_HIRES_TODAY] = snapshot.sitterHiresToday
+      prefs[Keys.SITTER_HIRE_EPOCH_DAY] = snapshot.sitterHireEpochDay
       prefs[Keys.UPDATED_AT] = snapshot.updatedAtMillis
       if (snapshot.createdAtMillis > 0L) {
         prefs[Keys.CREATED_AT] = snapshot.createdAtMillis
@@ -342,11 +606,15 @@ class PetLocalCache(private val context: Context) {
     context.petCacheStore.edit { prefs ->
       val nightLamp = prefs[Keys.NIGHT_LAMP] ?: false
       val guestMode = prefs[Keys.GUEST_TEST_MODE] ?: false
+      val notifEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true
+      val notifPrompted = prefs[Keys.NOTIFICATIONS_PROMPTED] ?: false
       val pinSalt = prefs[Keys.LOCAL_PIN_SALT]
       val pinHash = prefs[Keys.LOCAL_PIN_HASH]
       prefs.clear()
       prefs[Keys.NIGHT_LAMP] = nightLamp
       prefs[Keys.GUEST_TEST_MODE] = guestMode
+      prefs[Keys.NOTIFICATIONS_ENABLED] = notifEnabled
+      prefs[Keys.NOTIFICATIONS_PROMPTED] = notifPrompted
       if (!pinSalt.isNullOrBlank() && !pinHash.isNullOrBlank()) {
         prefs[Keys.LOCAL_PIN_SALT] = pinSalt
         prefs[Keys.LOCAL_PIN_HASH] = pinHash
@@ -398,6 +666,9 @@ class PetLocalCache(private val context: Context) {
     prefs[Keys.UNLOCKED_THEMES] = JSONArray(profile.unlockedThemes).toString()
     prefs[Keys.CHECKIN_STREAK] = snap.checkInStreak
     prefs[Keys.CHECKIN_DAY] = snap.lastCheckInEpochDay
+    prefs[Keys.SITTER_UNTIL_MILLIS] = snap.sitterUntilMillis
+    prefs[Keys.SITTER_HIRES_TODAY] = snap.sitterHiresToday
+    prefs[Keys.SITTER_HIRE_EPOCH_DAY] = snap.sitterHireEpochDay
     prefs[Keys.CREATED_AT] = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis()
     prefs[Keys.UPDATED_AT] = snap.updatedAtMillis
   }
@@ -482,6 +753,9 @@ class PetLocalCache(private val context: Context) {
     put("unlockedThemes", JSONArray(p.unlockedThemes))
     put("checkInStreak", p.checkInStreak)
     put("lastCheckInEpochDay", p.lastCheckInEpochDay)
+    put("sitterUntilMillis", p.sitterUntilMillis)
+    put("sitterHiresToday", p.sitterHiresToday)
+    put("sitterHireEpochDay", p.sitterHireEpochDay)
     put("createdAtMillis", p.createdAt?.toDate()?.time ?: System.currentTimeMillis())
     put("updatedAtMillis", p.updatedAt?.toDate()?.time ?: System.currentTimeMillis())
   }
@@ -527,6 +801,9 @@ class PetLocalCache(private val context: Context) {
       unlockedThemes = unlockedThemes.ifEmpty { listOf("COTTAGE_DAY") },
       checkInStreak = obj.optLong("checkInStreak", 0L),
       lastCheckInEpochDay = obj.optLong("lastCheckInEpochDay", 0L),
+      sitterUntilMillis = obj.optLong("sitterUntilMillis", 0L).coerceAtLeast(0L),
+      sitterHiresToday = obj.optLong("sitterHiresToday", 0L).coerceAtLeast(0L),
+      sitterHireEpochDay = obj.optLong("sitterHireEpochDay", 0L).coerceAtLeast(0L),
       createdAt = Timestamp(Date(createdMillis)),
       updatedAt = Timestamp(Date(updatedMillis)),
     )
@@ -564,6 +841,9 @@ class PetLocalCache(private val context: Context) {
       unlockedThemes = parseStringList(this[Keys.UNLOCKED_THEMES]).ifEmpty { listOf("COTTAGE_DAY") },
       checkInStreak = snap.checkInStreak.toLong(),
       lastCheckInEpochDay = snap.lastCheckInEpochDay.toLong(),
+      sitterUntilMillis = snap.sitterUntilMillis,
+      sitterHiresToday = snap.sitterHiresToday.toLong(),
+      sitterHireEpochDay = snap.sitterHireEpochDay.toLong(),
       createdAt = Timestamp(Date(createdMillis)),
       updatedAt = Timestamp(Date(updatedMillis)),
     )
@@ -595,6 +875,9 @@ class PetLocalCache(private val context: Context) {
     lastCheckInEpochDay = this[Keys.CHECKIN_DAY] ?: 0,
     createdAtMillis = this[Keys.CREATED_AT] ?: 0L,
     updatedAtMillis = this[Keys.UPDATED_AT] ?: 0L,
+    sitterUntilMillis = this[Keys.SITTER_UNTIL_MILLIS] ?: 0L,
+    sitterHiresToday = this[Keys.SITTER_HIRES_TODAY] ?: 0,
+    sitterHireEpochDay = this[Keys.SITTER_HIRE_EPOCH_DAY] ?: 0,
   )
 
   private fun parseStringList(raw: String?): List<String> {

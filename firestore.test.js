@@ -43,6 +43,9 @@ function validPetPayload(uid, overrides = {}) {
     lastPoopAtMillis: Date.now() - 3000,
     lowHungerSinceMillis: 0,
     sick: false,
+    sitterUntilMillis: 0,
+    sitterHiresToday: 0,
+    sitterHireEpochDay: 0,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -218,12 +221,53 @@ test("Activity logs: owner can create FEED/EDUCATION logs and query, cannot upda
   await assertSucceeds(logRef.set(validLogPayload(ALICE_UID)));
   await assertSucceeds(eduRef.set(validLogPayload(ALICE_UID, { actionType: "EDUCATION", title: "Studied pocket lessons" })));
   await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs").doc("log_sitter")
+      .set(validLogPayload(ALICE_UID, { actionType: "SITTER", title: "Hired sitter for Mochi (-40c)", coinsDelta: -40, xpDelta: 0 }))
+  );
+  await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs")
       .orderBy("createdAt", "desc")
       .limit(20)
       .get()
   );
   await assertFails(logRef.update({ title: "Tampered log" }));
+});
+
+test("Pet sitter fields: valid update succeeds and negative values fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const petRef = aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("primary");
+  await assertSucceeds(petRef.set(validPetPayload(ALICE_UID)));
+
+  await assertSucceeds(
+    petRef.update({
+      coins: 20,
+      poopPresent: false,
+      poopCreatedAtMillis: 0,
+      sitterUntilMillis: Date.now() + 3 * 3600000,
+      sitterHiresToday: 1,
+      sitterHireEpochDay: 20800,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(
+    petRef.update({
+      sitterUntilMillis: -1,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    petRef.update({
+      sitterHiresToday: -1,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    petRef.update({
+      sitterHireEpochDay: -1,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
 });
 
 test("Security settings: owner can save/read PIN hash and delete pet on reset, Bob cannot access Alice's PIN", async () => {
@@ -248,3 +292,44 @@ test("Security settings: owner can save/read PIN hash and delete pet on reset, B
   await assertSucceeds(petRef.delete());
 });
 
+test("Economy settings: owner can read/write economy doc, new shop items and action types succeed, invalid bounds fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ecoRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("economy");
+  const validEco = {
+    userId: ALICE_UID,
+    adClaimsToday: 2,
+    adClaimEpochDay: 20800,
+    pendingBonusCoins: 0,
+    goalsEpochDay: 20800,
+    goalsEpochWeek: 2971,
+    dailyGoalsJson: "[]",
+    weeklyGoalJson: "",
+    albumStagesJson: "{\"CAT\":[\"BABY\"]}",
+    albumAccessories: ["flower_bow", "royal_cape"],
+    albumThemes: ["COTTAGE_DAY", "LANTERN_GARDEN", "CLOUD_SANCTUARY"],
+    retiredPetsJson: "[]",
+    updatedAt: new Date(Date.now() - 500),
+  };
+
+  await assertSucceeds(ecoRef.set(validEco));
+  await assertSucceeds(ecoRef.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("economy").get());
+  await assertFails(ecoRef.set({ ...validEco, adClaimsToday: -1 }));
+  await assertFails(ecoRef.set({ ...validEco, extraField: true }));
+
+  const petRef = aliceDb.collection("users").doc(ALICE_UID).collection("pet").doc("primary");
+  await assertSucceeds(petRef.set(validPetPayload(ALICE_UID, {
+    equippedAccessoryId: "royal_cape",
+    unlockedAccessories: ["flower_bow", "wizard_hat", "angel_halo", "royal_cape"],
+    equippedThemeId: "CLOUD_SANCTUARY",
+    unlockedThemes: ["COTTAGE_DAY", "LANTERN_GARDEN", "CLOUD_SANCTUARY"],
+  })));
+
+  for (const actionType of ["PET_REQUEST", "GOAL_CLAIM", "RETIRE"]) {
+    await assertSucceeds(
+      aliceDb.collection("users").doc(ALICE_UID).collection("activity_logs").doc(`log_${actionType}`)
+        .set(validLogPayload(ALICE_UID, { actionType, title: `Test ${actionType}` }))
+    );
+  }
+});

@@ -64,8 +64,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.MiniGameEngine
+import com.aistudio.pocketpal.shared.MiniGameQuota
+import com.aistudio.pocketpal.shared.MiniGameQuotaStatus
 import com.aistudio.pocketpal.shared.PetMiniGameCatalog
 import com.aistudio.pocketpal.shared.PetMiniGameSpec
+import com.aistudio.pocketpal.shared.PetSitterEngine
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import kotlinx.coroutines.delay
@@ -77,10 +80,17 @@ internal fun StatsViewerLcd(
   snapshot: PetSnapshot,
   ageLabel: String,
   page: Int,
+  effectiveNowMillis: Long = System.currentTimeMillis(),
   onPrevPage: () -> Unit,
   onNextPage: () -> Unit,
 ) {
   val safePage = page.coerceIn(0, 3)
+  val sitterActive = snapshot.isSitterActive(effectiveNowMillis)
+  val sitterLabel = if (sitterActive) {
+    "Sitter: ${PetSitterEngine.formatRemaining(snapshot.sitterRemainingMillis(effectiveNowMillis))}"
+  } else {
+    "Sitter: None"
+  }
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -116,7 +126,7 @@ internal fun StatsViewerLcd(
 
     Column(
       modifier = Modifier.fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       when (safePage) {
         0 -> {
@@ -162,7 +172,31 @@ internal fun StatsViewerLcd(
       }
     }
 
-    Spacer(Modifier.height(2.dp))
+    if (sitterActive || safePage == 3) {
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (sitterActive) {
+          MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)
+        } else {
+          MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+        },
+        modifier = Modifier.testTag("stats_sitter_status"),
+      ) {
+        Text(
+          text = sitterLabel,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = if (sitterActive) FontWeight.Bold else FontWeight.Normal,
+          color = if (sitterActive) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+      }
+    } else {
+      Spacer(Modifier.height(2.dp))
+    }
   }
 }
 
@@ -230,6 +264,7 @@ private fun engineShortLabel(engine: MiniGameEngine): String = when (engine) {
 internal fun GameMenuLcd(
   species: PetSpecies,
   focusedIndex: Int,
+  quotaStatus: MiniGameQuotaStatus = MiniGameQuotaStatus(0, MiniGameQuota.MAX_PAID_PLAYS_PER_HOUR, 0L),
   onSelectGame: (Int, PetMiniGameSpec) -> Unit,
 ) {
   val games = remember(species) { PetMiniGameCatalog.gamesFor(species) }
@@ -318,7 +353,33 @@ internal fun GameMenuLcd(
       }
     }
 
-    Spacer(Modifier.height(2.dp))
+    Surface(
+      shape = RoundedCornerShape(8.dp),
+      color = if (quotaStatus.isOnCooldown) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
+      } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+      },
+      modifier = Modifier.testTag("lcd_game_quota_badge"),
+    ) {
+      val badgeText = if (quotaStatus.isOnCooldown) {
+        val wait = MiniGameQuota.formatCooldown(quotaStatus.cooldownMillis)
+        "FUN MODE • Coins in $wait"
+      } else {
+        "COIN PLAYS: ${quotaStatus.remainingPaidPlays}/${MiniGameQuota.MAX_PAID_PLAYS_PER_HOUR} this hr"
+      }
+      Text(
+        text = badgeText,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = if (quotaStatus.isOnCooldown) {
+          MaterialTheme.colorScheme.onErrorContainer
+        } else {
+          MaterialTheme.colorScheme.primary
+        },
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+      )
+    }
   }
 }
 
@@ -330,7 +391,10 @@ internal fun SpeciesMiniGameLcd(
   hopTrigger: Int,
   focusedCellIndex: Int,
   actionTrigger: Int,
-  onFinish: (coins: Int) -> Unit,
+  adReady: Boolean = false,
+  adClaimsRemaining: Int = 0,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit = {},
+  onFinish: (score: Int, coins: Int, doubledWithAd: Boolean) -> Unit,
 ) {
   when (spec.engine) {
     MiniGameEngine.CATCHER -> SnackCatchLcd(
@@ -338,24 +402,36 @@ internal fun SpeciesMiniGameLcd(
       basketX = basketX,
       onDragBasket = onDragBasket,
       collectTrigger = actionTrigger,
+      adReady = adReady,
+      adClaimsRemaining = adClaimsRemaining,
+      onWatchAdForDouble = onWatchAdForDouble,
       onFinish = onFinish,
     )
     MiniGameEngine.TIMING_HOP -> TimingHopLcd(
       spec = spec,
       hopTrigger = hopTrigger,
       collectTrigger = actionTrigger,
+      adReady = adReady,
+      adClaimsRemaining = adClaimsRemaining,
+      onWatchAdForDouble = onWatchAdForDouble,
       onFinish = onFinish,
     )
     MiniGameEngine.SPOT_TAP -> SpotTapLcd(
       spec = spec,
       focusedIndex = focusedCellIndex,
       tapTrigger = actionTrigger,
+      adReady = adReady,
+      adClaimsRemaining = adClaimsRemaining,
+      onWatchAdForDouble = onWatchAdForDouble,
       onFinish = onFinish,
     )
     MiniGameEngine.MEMORY_MATCH -> PixelMemoryLcd(
       spec = spec,
       focusedIndex = focusedCellIndex,
       flipTrigger = actionTrigger,
+      adReady = adReady,
+      adClaimsRemaining = adClaimsRemaining,
+      onWatchAdForDouble = onWatchAdForDouble,
       onFinish = onFinish,
     )
   }
@@ -376,12 +452,16 @@ internal fun SnackCatchLcd(
   basketX: Float,
   onDragBasket: (Float) -> Unit,
   collectTrigger: Int,
-  onFinish: (coins: Int) -> Unit,
+  adReady: Boolean = false,
+  adClaimsRemaining: Int = 0,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit = {},
+  onFinish: (score: Int, coins: Int, doubledWithAd: Boolean) -> Unit,
 ) {
   val durationMillis = 20_000L
   var score by remember(spec.id) { mutableIntStateOf(0) }
   var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
   var finished by remember(spec.id) { mutableStateOf(false) }
+  var doubledWithAd by remember(spec.id) { mutableStateOf(false) }
   var snacks by remember(spec.id) { mutableStateOf<List<LcdFallingSnack>>(emptyList()) }
   var currentBasketX by remember { mutableStateOf(basketX) }
   currentBasketX = basketX
@@ -439,7 +519,7 @@ internal fun SnackCatchLcd(
   val coinsEarned = (score * 2).coerceIn(0, 40)
   LaunchedEffect(collectTrigger, finished) {
     if (finished && collectTrigger > 0) {
-      onFinish(coinsEarned)
+      onFinish(score, coinsEarned, doubledWithAd)
     }
   }
 
@@ -511,7 +591,10 @@ internal fun SnackCatchLcd(
       LcdGameFinishedCard(
         headline = "Time's Up! Score: $score",
         coinsEarned = coinsEarned,
-        onCollect = { onFinish(coinsEarned) },
+        doubled = doubledWithAd,
+        canWatchAd = !doubledWithAd && coinsEarned > 0 && adReady && adClaimsRemaining > 0,
+        onWatchAd = { onWatchAdForDouble { doubledWithAd = true } },
+        onCollect = { onFinish(score, coinsEarned, doubledWithAd) },
       )
     }
   }
@@ -529,12 +612,16 @@ internal fun TimingHopLcd(
   spec: PetMiniGameSpec,
   hopTrigger: Int,
   collectTrigger: Int,
-  onFinish: (coins: Int) -> Unit,
+  adReady: Boolean = false,
+  adClaimsRemaining: Int = 0,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit = {},
+  onFinish: (score: Int, coins: Int, doubledWithAd: Boolean) -> Unit,
 ) {
   val durationMillis = 20_000L
   var score by remember(spec.id) { mutableIntStateOf(0) }
   var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
   var finished by remember(spec.id) { mutableStateOf(false) }
+  var doubledWithAd by remember(spec.id) { mutableStateOf(false) }
   var playerHeight by remember(spec.id) { mutableFloatStateOf(0f) } // 0 = ground, up to 1.0 = peak jump
   var velocityY by remember(spec.id) { mutableFloatStateOf(0f) }
   var objects by remember(spec.id) { mutableStateOf<List<HopObject>>(emptyList()) }
@@ -554,7 +641,7 @@ internal fun TimingHopLcd(
   val coinsEarned = (score * 2).coerceIn(0, 40)
   LaunchedEffect(collectTrigger, finished) {
     if (finished && collectTrigger > 0) {
-      onFinish(coinsEarned)
+      onFinish(score, coinsEarned, doubledWithAd)
     }
   }
 
@@ -720,7 +807,10 @@ internal fun TimingHopLcd(
       LcdGameFinishedCard(
         headline = "Run Complete! Score: $score",
         coinsEarned = coinsEarned,
-        onCollect = { onFinish(coinsEarned) },
+        doubled = doubledWithAd,
+        canWatchAd = !doubledWithAd && coinsEarned > 0 && adReady && adClaimsRemaining > 0,
+        onWatchAd = { onWatchAdForDouble { doubledWithAd = true } },
+        onCollect = { onFinish(score, coinsEarned, doubledWithAd) },
       )
     }
   }
@@ -736,12 +826,16 @@ internal fun SpotTapLcd(
   spec: PetMiniGameSpec,
   focusedIndex: Int,
   tapTrigger: Int,
-  onFinish: (coins: Int) -> Unit,
+  adReady: Boolean = false,
+  adClaimsRemaining: Int = 0,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit = {},
+  onFinish: (score: Int, coins: Int, doubledWithAd: Boolean) -> Unit,
 ) {
   val durationMillis = 20_000L
   var score by remember(spec.id) { mutableIntStateOf(0) }
   var remainingMillis by remember(spec.id) { mutableLongStateOf(durationMillis) }
   var finished by remember(spec.id) { mutableStateOf(false) }
+  var doubledWithAd by remember(spec.id) { mutableStateOf(false) }
   var cells by remember(spec.id) { mutableStateOf(List(9) { SpotCellKind.EMPTY }) }
 
   val coinsEarned = (score * 2).coerceIn(0, 40)
@@ -770,7 +864,7 @@ internal fun SpotTapLcd(
   LaunchedEffect(tapTrigger, finished) {
     if (tapTrigger > 0) {
       if (finished) {
-        onFinish(coinsEarned)
+        onFinish(score, coinsEarned, doubledWithAd)
       } else {
         tapCell(safeFocused)
       }
@@ -895,7 +989,10 @@ internal fun SpotTapLcd(
       LcdGameFinishedCard(
         headline = "Forage Done! Score: $score",
         coinsEarned = coinsEarned,
-        onCollect = { onFinish(coinsEarned) },
+        doubled = doubledWithAd,
+        canWatchAd = !doubledWithAd && coinsEarned > 0 && adReady && adClaimsRemaining > 0,
+        onWatchAd = { onWatchAdForDouble { doubledWithAd = true } },
+        onCollect = { onFinish(score, coinsEarned, doubledWithAd) },
       )
     }
   }
@@ -913,7 +1010,10 @@ internal fun PixelMemoryLcd(
   spec: PetMiniGameSpec = PetMiniGameCatalog.gamesFor(PetSpecies.UNICORN).last(),
   focusedIndex: Int,
   flipTrigger: Int,
-  onFinish: (coins: Int) -> Unit,
+  adReady: Boolean = false,
+  adClaimsRemaining: Int = 0,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit = {},
+  onFinish: (score: Int, coins: Int, doubledWithAd: Boolean) -> Unit,
 ) {
   val icons = remember {
     listOf(
@@ -936,8 +1036,10 @@ internal fun PixelMemoryLcd(
   var selectedIndices by remember(spec.id) { mutableStateOf<List<Int>>(emptyList()) }
   var moves by remember(spec.id) { mutableIntStateOf(0) }
   var locked by remember(spec.id) { mutableStateOf(false) }
+  var doubledWithAd by remember(spec.id) { mutableStateOf(false) }
 
   val allMatched = tiles.all { it.matched }
+  val scoreValue = (30 - moves).coerceAtLeast(1)
   val coinsEarned = (30 - moves).coerceIn(6, 30)
 
   val flipTile: (Int) -> Unit = { idx ->
@@ -957,7 +1059,7 @@ internal fun PixelMemoryLcd(
   LaunchedEffect(flipTrigger) {
     if (flipTrigger > 0) {
       if (allMatched) {
-        onFinish(coinsEarned)
+        onFinish(scoreValue, coinsEarned, doubledWithAd)
       } else {
         flipTile(focusedIndex)
       }
@@ -1082,7 +1184,10 @@ internal fun PixelMemoryLcd(
       LcdGameFinishedCard(
         headline = "All Matched! ($moves moves)",
         coinsEarned = coinsEarned,
-        onCollect = { onFinish(coinsEarned) },
+        doubled = doubledWithAd,
+        canWatchAd = !doubledWithAd && coinsEarned > 0 && adReady && adClaimsRemaining > 0,
+        onWatchAd = { onWatchAdForDouble { doubledWithAd = true } },
+        onCollect = { onFinish(scoreValue, coinsEarned, doubledWithAd) },
       )
     }
   }
@@ -1140,8 +1245,12 @@ private fun LcdMiniGameHud(
 private fun LcdGameFinishedCard(
   headline: String,
   coinsEarned: Int,
+  doubled: Boolean = false,
+  canWatchAd: Boolean = false,
+  onWatchAd: () -> Unit = {},
   onCollect: () -> Unit,
 ) {
+  val shownCoins = if (doubled) coinsEarned * 2 else coinsEarned
   Box(
     modifier = Modifier.fillMaxSize(),
     contentAlignment = Alignment.Center,
@@ -1151,9 +1260,9 @@ private fun LcdGameFinishedCard(
       color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
     ) {
       Column(
-        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
       ) {
         Text(
           text = headline,
@@ -1162,11 +1271,20 @@ private fun LcdGameFinishedCard(
           textAlign = TextAlign.Center,
         )
         Text(
-          text = "+$coinsEarned Coins",
+          text = if (doubled) "+$shownCoins Coins (2x!)" else "+$shownCoins Coins",
           style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.secondary,
           fontWeight = FontWeight.Bold,
         )
+        if (canWatchAd) {
+          androidx.compose.material3.FilledTonalButton(
+            onClick = onWatchAd,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("lcd_game_watch_ad_double"),
+          ) {
+            Text("Watch ad for 2x coins", style = MaterialTheme.typography.labelMedium)
+          }
+        }
         Button(
           onClick = onCollect,
           contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),

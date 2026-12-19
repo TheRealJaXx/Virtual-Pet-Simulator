@@ -371,6 +371,36 @@ object PixelSpriteAtlas {
       "....OHJHO......OHJHO....",
       ".....OOO........OOO.....",
     ) + List(16) { "........................" }
+    "flower_bow" -> listOf(
+      ".......OO......OO.......",
+      "......OHHO.OO.OHHO......",
+      ".....OHHHOJOOJOHHHO.....",
+      "......OHHOJOOJOHHO......",
+      ".......OOO.OO.OOO.......",
+    ) + List(19) { "........................" }
+    "wizard_hat" -> listOf(
+      "...........OO...........",
+      "..........OHHO..........",
+      ".........OHJHO..........",
+      "........OHHHHHO.........",
+      ".......OOHJHHOOO........",
+      ".....OOHHHHHHHHHHOO.....",
+      "....OOOOOOOOOOOOOOOO....",
+    ) + List(17) { "........................" }
+    "angel_halo" -> listOf(
+      ".......OOOOOOOOOO.......",
+      "......OJJHHHHHHJJO......",
+      "......OHHOOOOOOHHO......",
+      ".......OOOOOOOOOO.......",
+    ) + List(20) { "........................" }
+    "royal_cape" -> List(10) { "........................" } + listOf(
+      "....OOOOOOOOOOOOOOOO....",
+      "....OHHHJJOOOOJJHHHO....",
+      "...OHHHHHHHOOHHHHHHHO...",
+      "...OHHHHHHHHHHHHHHHHO...",
+      "..OHHHHHHHHHHHHHHHHHHO..",
+      "..OOOOOOOOOOOOOOOOOOOO..",
+    ) + List(8) { "........................" }
     else -> null
   }
 
@@ -665,6 +695,34 @@ object PixelSpriteAtlas {
    * 12x12 pixel art grids for food items & activity props.
    */
   fun foodOrPropGrid(propId: String): List<String> = when (propId) {
+    "plain_cracker" -> listOf(
+      "............",
+      "..OOOOOOOO..",
+      ".OYYYYYYYYO.",
+      ".OYKYYYYKYO.",
+      ".OYYYYYYYYO.",
+      ".OYYKYYKYYO.",
+      ".OYYYYYYYYO.",
+      ".OYKYYYYKYO.",
+      ".OYYYYYYYYO.",
+      "..OOOOOOOO..",
+      "............",
+      "............",
+    )
+    "plain_water" -> listOf(
+      "...OOOOOO...",
+      "..OWWWWWWO..",
+      "..OWGGGGWO..",
+      "..OGWWWWGO..",
+      "..OGGGGGGO..",
+      "..OGGWGGGO..",
+      "..OGGGGGGO..",
+      "..OGGGGGGO..",
+      "...OOOOOO...",
+      "............",
+      "............",
+      "............",
+    )
     "chicken" -> listOf(
       "....OOOO....",
       "..OOKKKKOO..",
@@ -833,6 +891,20 @@ object PixelSpriteAtlas {
       "..OOOOOOOO..",
       "............",
     )
+    "pet_sitter" -> listOf(
+      "....OOOO....",
+      "...OYYYYO...",
+      "..OBBBBBBO..",
+      "..OWOWWOWO..",
+      "..OWWWWWWO..",
+      "...OOWWOO...",
+      "..OOTTTTOO..",
+      ".OWWTWWTWWO.",
+      ".OOWWWWWWOO.",
+      "..OOWWWWOO..",
+      "..OON..NOO..",
+      "..OO....OO..",
+    )
     else -> listOf(
       "....OOOO....",
       "...OYYYYO...",
@@ -874,10 +946,12 @@ fun PixelPetSprite(
   flipHorizontal: Boolean = false,
   eggCrackLevel: Int = 0,
   frameDurationMillis: Int = 700,
+  silhouette: Boolean = false,
+  silhouetteColor: Color = Color(0xFF3E4452),
 ) {
   var animatedFrame by remember { mutableIntStateOf(0) }
-  LaunchedEffect(frameDurationMillis, actionBounce) {
-    if (actionBounce) {
+  LaunchedEffect(frameDurationMillis, actionBounce, silhouette) {
+    if (actionBounce || silhouette) {
       animatedFrame = 0
     } else {
       val halfPeriodMs = (frameDurationMillis / 2L).coerceAtLeast(120L)
@@ -888,7 +962,7 @@ fun PixelPetSprite(
     }
   }
 
-  val frame = if (actionBounce) 0 else animatedFrame
+  val frame = if (actionBounce || silhouette) 0 else animatedFrame
   val grid = PixelSpriteAtlas.baseGrid(
     stage = snapshot.stage,
     frame = frame,
@@ -896,13 +970,13 @@ fun PixelPetSprite(
     species = snapshot.species,
     eggCrackLevel = eggCrackLevel,
   )
-  val overlay = if (snapshot.stage != EvolutionStage.EGG) {
+  val overlay = if (!silhouette && snapshot.stage != EvolutionStage.EGG) {
     PixelSpriteAtlas.accessoryOverlay(snapshot.equippedAccessoryId)
   } else null
   val accessoryColor = AccessoryCatalog.findById(snapshot.equippedAccessoryId)?.previewColorHex
     ?: 0xFFE06D53
 
-  val isSickVisual = snapshot.sick && snapshot.stage != EvolutionStage.EGG
+  val isSickVisual = !silhouette && snapshot.sick && snapshot.stage != EvolutionStage.EGG
 
   Canvas(modifier = modifier) {
     val rows = grid.size
@@ -923,24 +997,79 @@ fun PixelPetSprite(
         val baseCh = rowStr[srcCol]
         val overCh = overStr?.getOrNull(srcCol) ?: '.'
         val chosenCh = if (overCh != '.') overCh else baseCh
-        val rawArgb = PixelSpriteAtlas.resolvePixelArgb(
-          ch = chosenCh,
-          palette = snapshot.speciesPalette,
-          sleeping = snapshot.sleeping,
-          accessoryColor = accessoryColor,
-          species = snapshot.species,
-        )
-        if (rawArgb != null) {
-          val finalArgb = if (isSickVisual) {
-            PixelSpriteAtlas.applySickTint(rawArgb, chosenCh)
-          } else {
-            rawArgb
+        if (silhouette) {
+          if (baseCh != '.') {
+            drawRect(
+              color = silhouetteColor,
+              topLeft = Offset(startX + c * cellX, startY + r * cellY),
+              size = Size(cellX + 0.5f, cellY + 0.5f),
+            )
           }
-          drawRect(
-            color = Color(finalArgb),
-            topLeft = Offset(startX + c * cellX, startY + r * cellY),
-            size = Size(cellX + 0.5f, cellY + 0.5f),
+        } else {
+          val rawArgb = PixelSpriteAtlas.resolvePixelArgb(
+            ch = chosenCh,
+            palette = snapshot.speciesPalette,
+            sleeping = snapshot.sleeping,
+            accessoryColor = accessoryColor,
+            species = snapshot.species,
           )
+          if (rawArgb != null) {
+            val finalArgb = if (isSickVisual) {
+              PixelSpriteAtlas.applySickTint(rawArgb, chosenCh)
+            } else {
+              rawArgb
+            }
+            drawRect(
+              color = Color(finalArgb),
+              topLeft = Offset(startX + c * cellX, startY + r * cellY),
+              size = Size(cellX + 0.5f, cellY + 0.5f),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun PixelAccessoryIcon(
+  accessoryId: String,
+  accentColorHex: Long,
+  modifier: Modifier = Modifier,
+) {
+  val fullGrid = PixelSpriteAtlas.accessoryOverlay(accessoryId) ?: return
+  val activeRows = fullGrid.withIndex().filter { (_, row) -> row.any { it != '.' } }
+  if (activeRows.isEmpty()) return
+  val minR = activeRows.first().index
+  val maxR = activeRows.last().index
+  val minC = activeRows.minOf { (_, row) -> row.indexOfFirst { it != '.' } }
+  val maxC = activeRows.maxOf { (_, row) -> row.indexOfLast { it != '.' } }
+  val cropH = (maxR - minR + 1).coerceAtLeast(1)
+  val cropW = (maxC - minC + 1).coerceAtLeast(1)
+  val dim = maxOf(cropW, cropH)
+
+  Canvas(modifier = modifier) {
+    val cell = (size.minDimension / dim.toFloat()).coerceAtLeast(1f)
+    val startX = (size.width - cropW * cell) / 2f
+    val startY = (size.height - cropH * cell) / 2f
+    for (r in minR..maxR) {
+      val rowStr = fullGrid[r]
+      for (c in minC..maxC) {
+        val ch = rowStr[c]
+        if (ch != '.') {
+          val argb = PixelSpriteAtlas.resolvePixelArgb(
+            ch = ch,
+            palette = SpeciesPalette.SAGE_MOSS,
+            sleeping = false,
+            accessoryColor = accentColorHex,
+          )
+          if (argb != null) {
+            drawRect(
+              color = Color(argb),
+              topLeft = Offset(startX + (c - minC) * cell, startY + (r - minR) * cell),
+              size = Size(cell + 0.5f, cell + 0.5f),
+            )
+          }
         }
       }
     }

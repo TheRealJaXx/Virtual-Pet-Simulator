@@ -38,14 +38,19 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SportsEsports
@@ -58,6 +63,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -102,19 +108,29 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.aistudio.pocketpal.shared.AccessoryCatalog
 import com.aistudio.pocketpal.shared.ActivityCircleNoSprite
 import com.aistudio.pocketpal.shared.ActivityCirclePetSprite
 import com.aistudio.pocketpal.shared.CheatInput
+import com.aistudio.pocketpal.shared.DailyCheckInEngine
+import com.aistudio.pocketpal.shared.DailyCheckInReward
 import com.aistudio.pocketpal.shared.DevClockCheatDetector
+import com.aistudio.pocketpal.shared.EconomyConfig
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodCatalog
 import com.aistudio.pocketpal.shared.FoodCategory
 import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.MiniGameEngine
+import com.aistudio.pocketpal.shared.MiniGameQuota
+import com.aistudio.pocketpal.shared.MiniGameQuotaStatus
 import com.aistudio.pocketpal.shared.PetCareAction
 import com.aistudio.pocketpal.shared.PetMiniGameCatalog
 import com.aistudio.pocketpal.shared.PetMiniGameSpec
 import com.aistudio.pocketpal.shared.PetMood
+import com.aistudio.pocketpal.shared.PetRequest
+import com.aistudio.pocketpal.shared.PetRequestEngine
+import com.aistudio.pocketpal.shared.PetRequestKind
+import com.aistudio.pocketpal.shared.PetSitterEngine
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.PixelEggExplosionSprite
@@ -128,11 +144,16 @@ import com.aistudio.pocketpal.shared.PixelSyringeSprite
 import com.aistudio.pocketpal.shared.ResetPinCrypto
 import com.aistudio.pocketpal.shared.RoomTheme
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
+import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.TamagotchiSelection
+import com.example.BuildConfig
 import com.example.R
+import com.example.ads.rememberRewardedAdController
+import com.example.data.EconomyState
 import com.example.data.PetLocalCache
 import com.example.data.PetProfile
+import java.util.TimeZone
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -167,6 +188,13 @@ fun HabitatScreen(
   actionBounce: Boolean,
   floatingPopup: String?,
   evolvedTo: EvolutionStage?,
+  dailyCheckInReward: DailyCheckInReward? = null,
+  sitterExpiredPetName: String? = null,
+  miniGameQuotaStatus: MiniGameQuotaStatus = MiniGameQuotaStatus(0, MiniGameQuota.MAX_PAID_PLAYS_PER_HOUR, 0L),
+  economy: EconomyState = EconomyState(),
+  adClaimsRemaining: Int = EconomyConfig.AD_COIN_DAILY_LIMIT,
+  activePetRequest: PetRequest? = null,
+  notificationsEnabled: Boolean = true,
   eggStartMillis: Long,
   timeOffsetMillis: Long = 0L,
   bakedOffsetMillis: Long = 0L,
@@ -175,17 +203,26 @@ fun HabitatScreen(
   onSelectPetSlot: (String) -> Unit = {},
   onStartAdoptSlot: (String?) -> Unit = {},
   onCancelAdopt: () -> Unit = {},
+  onToggleNotifications: () -> Unit = {},
+  onDismissDailyCheckIn: () -> Unit = {},
+  onDismissSitterExpired: () -> Unit = {},
+  onHireSitter: (SitterHireMethod) -> Unit = {},
+  onShowMessage: (String) -> Unit = {},
   onAdvanceTime: (Long) -> Unit = {},
   onResetTimeOffset: () -> Unit = {},
   onSetSickForTesting: (Boolean) -> Unit = {},
+  onTriggerTestRequest: () -> Unit = {},
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onHatchPet: (String, PetSpecies) -> Unit,
   onCompleteEggHatch: () -> Unit,
   onCareAction: (PetCareAction) -> Unit,
   onFeedFood: (FoodItem) -> Unit,
-  onMiniGameReward: (String, Int) -> Unit,
+  onMiniGameReward: (String, Int, MiniGameEngine, Int, Boolean) -> Unit,
   onOpenShop: () -> Unit,
+  onOpenGoals: () -> Unit = {},
+  onOpenAlbum: () -> Unit = {},
+  onRetirePet: (PetProfile, Boolean, () -> Unit) -> Unit = { _, _, _ -> },
   onRenamePet: (String) -> Unit,
   onDismissEvolution: () -> Unit,
   onSignOut: () -> Unit,
@@ -280,9 +317,17 @@ fun HabitatScreen(
           }
           ActiveTamagotchiHabitat(
             snapshot = liveSnapshot,
+            activePetProfile = activePet,
             pets = pets,
             activeSlotId = activeSlotId,
             hasResetPin = hasResetPin,
+            dailyCheckInReward = dailyCheckInReward,
+            sitterExpiredPetName = sitterExpiredPetName,
+            miniGameQuotaStatus = miniGameQuotaStatus,
+            economy = economy,
+            adClaimsRemaining = adClaimsRemaining,
+            activePetRequest = activePetRequest,
+            notificationsEnabled = notificationsEnabled,
             eggStartMillis = eggStartMillis,
             timeOffsetMillis = timeOffsetMillis,
             effectiveNowMillis = effectiveNowMillis,
@@ -293,9 +338,15 @@ fun HabitatScreen(
             isGuestMode = isGuestMode,
             onSelectPetSlot = onSelectPetSlot,
             onStartAdoptSlot = onStartAdoptSlot,
+            onToggleNotifications = onToggleNotifications,
+            onDismissDailyCheckIn = onDismissDailyCheckIn,
+            onDismissSitterExpired = onDismissSitterExpired,
+            onHireSitter = onHireSitter,
+            onShowMessage = onShowMessage,
             onAdvanceTime = onAdvanceTime,
             onResetTimeOffset = onResetTimeOffset,
             onSetSickForTesting = onSetSickForTesting,
+            onTriggerTestRequest = onTriggerTestRequest,
             onSaveResetPin = onSaveResetPin,
             onResetPetWithPin = onResetPetWithPin,
             onCompleteEggHatch = onCompleteEggHatch,
@@ -303,6 +354,9 @@ fun HabitatScreen(
             onFeedFood = onFeedFood,
             onMiniGameReward = onMiniGameReward,
             onOpenShop = onOpenShop,
+            onOpenGoals = onOpenGoals,
+            onOpenAlbum = onOpenAlbum,
+            onRetirePet = onRetirePet,
             onRenamePet = onRenamePet,
             onSignOut = onSignOut,
           )
@@ -929,9 +983,17 @@ private fun HatchOnboardingContent(
 @Composable
 private fun ActiveTamagotchiHabitat(
   snapshot: PetSnapshot,
+  activePetProfile: PetProfile,
   pets: List<PetProfile>,
   activeSlotId: String,
   hasResetPin: Boolean?,
+  dailyCheckInReward: DailyCheckInReward?,
+  sitterExpiredPetName: String?,
+  miniGameQuotaStatus: MiniGameQuotaStatus,
+  economy: EconomyState,
+  adClaimsRemaining: Int,
+  activePetRequest: PetRequest?,
+  notificationsEnabled: Boolean,
   eggStartMillis: Long,
   timeOffsetMillis: Long,
   effectiveNowMillis: Long,
@@ -942,27 +1004,45 @@ private fun ActiveTamagotchiHabitat(
   isGuestMode: Boolean,
   onSelectPetSlot: (String) -> Unit,
   onStartAdoptSlot: (String?) -> Unit,
+  onToggleNotifications: () -> Unit,
+  onDismissDailyCheckIn: () -> Unit,
+  onDismissSitterExpired: () -> Unit,
+  onHireSitter: (SitterHireMethod) -> Unit,
+  onShowMessage: (String) -> Unit,
   onAdvanceTime: (Long) -> Unit,
   onResetTimeOffset: () -> Unit,
   onSetSickForTesting: (Boolean) -> Unit,
+  onTriggerTestRequest: () -> Unit,
   onSaveResetPin: (String, () -> Unit) -> Unit,
   onResetPetWithPin: (String, (String?) -> Unit) -> Unit,
   onCompleteEggHatch: () -> Unit,
   onCareAction: (PetCareAction) -> Unit,
   onFeedFood: (FoodItem) -> Unit,
-  onMiniGameReward: (String, Int) -> Unit,
+  onMiniGameReward: (String, Int, MiniGameEngine, Int, Boolean) -> Unit,
   onOpenShop: () -> Unit,
+  onOpenGoals: () -> Unit,
+  onOpenAlbum: () -> Unit,
+  onRetirePet: (PetProfile, Boolean, () -> Unit) -> Unit,
   onRenamePet: (String) -> Unit,
   onSignOut: () -> Unit,
 ) {
   val haptic = LocalHapticFeedback.current
+  val rewardedAdController = rememberRewardedAdController()
   val roomTheme = remember(snapshot.equippedThemeId) {
     RoomThemeCatalog.findById(snapshot.equippedThemeId)
   }
   var showRenameDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
+  var showSitterDialog by remember { mutableStateOf(false) }
+  var showRetireDialog by remember { mutableStateOf(false) }
   var showTimeTravelDialog by remember { mutableStateOf(false) }
   val cheatDetector = remember { DevClockCheatDetector() }
+
+  LaunchedEffect(showSitterDialog) {
+    if (showSitterDialog) {
+      rewardedAdController.preload()
+    }
+  }
 
   // Egg waiting (10s) -> hatching animation (5s) -> mini explosion (1.2s) -> baby hatched
   val currentIsBusy by rememberUpdatedState(isBusy)
@@ -1015,13 +1095,19 @@ private fun ActiveTamagotchiHabitat(
       PetSnapshot.EGG_EXPLOSION_MILLIS.toFloat()).coerceIn(0f, 1f)
   } else 0f
 
-  // Tamagotchi handheld cursor (0..8 across the 9 active icons; blank 10th slot skipped)
+  // Tamagotchi handheld cursor (0..9 across the 10 active icons)
   val usableSelections = remember { TamagotchiSelection.orderedUsable }
   var selectedIconIndex by remember { mutableIntStateOf(0) }
   var lcdMode by remember { mutableStateOf<LcdMode>(LcdMode.Idle) }
 
   LaunchedEffect(activeSlotId, snapshot.species) {
     lcdMode = LcdMode.Idle
+  }
+
+  LaunchedEffect(lcdMode) {
+    if (lcdMode is LcdMode.ActiveMiniGame) {
+      rewardedAdController.preload()
+    }
   }
 
   // Idle walking animation across the LCD floor
@@ -1160,7 +1246,7 @@ private fun ActiveTamagotchiHabitat(
 
   val activateSelection: (TamagotchiSelection) -> Unit = { sel ->
     selectedIconIndex = usableSelections.indexOf(sel).coerceAtLeast(0)
-    if (!isAnimating && !isBusy) {
+    if (!isAnimating) {
       val refusal = snapshot.needRefusalReason(sel)
       if (refusal != null) {
         lcdMode = LcdMode.NoAnimation
@@ -1186,21 +1272,28 @@ private fun ActiveTamagotchiHabitat(
           TamagotchiSelection.CLEANUP -> lcdMode = LcdMode.CleanPoopAnimation
           TamagotchiSelection.STATS -> lcdMode = LcdMode.StatsViewer(page = 0)
           TamagotchiSelection.SHOP -> onOpenShop()
+          TamagotchiSelection.SITTER -> showSitterDialog = true
         }
       }
     }
   }
 
   val startEatingFood: (FoodItem) -> Unit = { food ->
-    if (!isBusy && !isAnimating) {
-      if (snapshot.hunger >= 90) {
-        lcdMode = LcdMode.NoAnimation
-      } else {
-        lcdMode = LcdMode.ActivityAnimation(
-          propId = food.id,
-          isEating = true,
-          foodItem = food,
-        )
+    if (!isAnimating) {
+      when {
+        snapshot.hunger >= 90 -> lcdMode = LcdMode.NoAnimation
+        snapshot.coins < food.priceCoins -> {
+          val diff = food.priceCoins - snapshot.coins
+          onShowMessage("Need $diff more coin${if (diff == 1) "" else "s"} for ${food.name}! Try the free option.")
+          lcdMode = LcdMode.NoAnimation
+        }
+        else -> {
+          lcdMode = LcdMode.ActivityAnimation(
+            propId = food.id,
+            isEating = true,
+            foodItem = food,
+          )
+        }
       }
     }
   }
@@ -1286,7 +1379,11 @@ private fun ActiveTamagotchiHabitat(
 
   val handleEnterButton: () -> Unit = {
     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-    when (val mode = lcdMode) {
+    if (sitterExpiredPetName != null) {
+      onDismissSitterExpired()
+    } else if (dailyCheckInReward != null) {
+      onDismissDailyCheckIn()
+    } else when (val mode = lcdMode) {
       LcdMode.Idle -> {
         activateSelection(usableSelections[selectedIconIndex])
       }
@@ -1379,6 +1476,24 @@ private fun ActiveTamagotchiHabitat(
           }
         }
         IconButton(
+          onClick = onToggleNotifications,
+          modifier = Modifier.testTag("notifications_toggle_button"),
+        ) {
+          Icon(
+            imageVector = if (notificationsEnabled) {
+              Icons.Filled.NotificationsActive
+            } else {
+              Icons.Filled.NotificationsOff
+            },
+            contentDescription = if (notificationsEnabled) "Disable care alerts" else "Enable care alerts",
+            tint = if (notificationsEnabled) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          )
+        }
+        IconButton(
           onClick = { showResetDialog = true },
           modifier = Modifier.testTag("reset_pet_button"),
         ) {
@@ -1413,6 +1528,59 @@ private fun ActiveTamagotchiHabitat(
       onAdoptSlot = { slotId -> onStartAdoptSlot(slotId) },
     )
 
+    // Quick Economy & Collection Row: Goals, Album, and Retire (Adult only)
+    val claimableGoalsCount = remember(economy.goals) {
+      economy.goals.dailyGoals.count { it.canClaim } +
+        (if (economy.goals.weeklyGoal?.canClaim == true) 1 else 0)
+    }
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("economy_quick_bar"),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      FilledTonalButton(
+        onClick = onOpenGoals,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        modifier = Modifier
+          .weight(1f)
+          .height(48.dp)
+          .testTag("habitat_goals_button"),
+      ) {
+        Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(
+          text = if (claimableGoalsCount > 0) "Goals ($claimableGoalsCount!)" else "Goals",
+          style = MaterialTheme.typography.labelLarge,
+          maxLines = 1,
+        )
+      }
+      FilledTonalButton(
+        onClick = onOpenAlbum,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        modifier = Modifier
+          .weight(1f)
+          .height(48.dp)
+          .testTag("habitat_album_button"),
+      ) {
+        Icon(Icons.Filled.CollectionsBookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.size(6.dp))
+        Text("Album", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+      }
+      if (snapshot.stage == EvolutionStage.ADULT) {
+        OutlinedButton(
+          onClick = { showRetireDialog = true },
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier = Modifier
+            .height(48.dp)
+            .testTag("retire_pet_button"),
+        ) {
+          Text("Retire", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+      }
+    }
+
     // Classic Handheld Tamagotchi Device Shell
     Card(
       shape = RoundedCornerShape(32.dp),
@@ -1438,7 +1606,14 @@ private fun ActiveTamagotchiHabitat(
           snapshot = snapshot,
           roomTheme = roomTheme,
           ageLabel = ageLabel,
+          effectiveNowMillis = effectiveNowMillis,
           lcdMode = lcdMode,
+          dailyCheckInReward = dailyCheckInReward,
+          sitterExpiredPetName = sitterExpiredPetName,
+          miniGameQuotaStatus = miniGameQuotaStatus,
+          activePetRequest = activePetRequest,
+          adReady = rewardedAdController.isReady,
+          adClaimsRemaining = adClaimsRemaining,
           actionBounce = actionBounce,
           floatingPopup = floatingPopup,
           walkFractionProvider = { walkFraction },
@@ -1458,14 +1633,22 @@ private fun ActiveTamagotchiHabitat(
           animSyringeStep = animSyringeStep,
           mopProgressProvider = { mopProgress },
           mopWiped = mopWiped,
+          onDismissDailyCheckIn = onDismissDailyCheckIn,
+          onDismissSitterExpired = onDismissSitterExpired,
           onSelectCategory = { cat ->
             lcdMode = LcdMode.FoodItemMenu(category = cat, focusedIndex = 0)
           },
           onSelectFood = startEatingFood,
           onOpenMiniGame = startMiniGame,
           onDragSnackBasket = { snackBasketX = it },
-          onFinishMiniGame = { gameName, coins ->
-            onMiniGameReward(gameName, coins)
+          onWatchAdForDouble = { onEarned ->
+            rewardedAdController.show(
+              onRewardEarned = onEarned,
+              onUnavailable = onShowMessage,
+            )
+          },
+          onFinishMiniGame = { gameName, coins, engine, score, doubledWithAd ->
+            onMiniGameReward(gameName, coins, engine, score, doubledWithAd)
             lcdMode = LcdMode.Idle
           },
           onPrevStatsPage = {
@@ -1477,11 +1660,13 @@ private fun ActiveTamagotchiHabitat(
             lcdMode = LcdMode.StatsViewer(page = (current + 1) % 4)
           },
           onCheatSwipe = { swipe ->
-            cheatDetector.onInput(swipe)
+            if (BuildConfig.DEBUG) {
+              cheatDetector.onInput(swipe)
+            }
           },
         )
 
-        // Bottom 5 Selection Icons: Health, Cleanup, Stats, Shop, [Blank]
+        // Bottom 5 Selection Icons: Health, Cleanup, Stats, Shop, Sitter
         TamagotchiIconRow(
           items = TamagotchiSelection.bottomSlots,
           selectedSelection = usableSelections[selectedIconIndex],
@@ -1501,7 +1686,7 @@ private fun ActiveTamagotchiHabitat(
             label = "Back",
             isPrimary = false,
             onClick = {
-              cheatDetector.onInput(CheatInput.BTN_BACK)
+              if (BuildConfig.DEBUG) cheatDetector.onInput(CheatInput.BTN_BACK)
               handleBackButton()
             },
             modifier = Modifier.weight(1f).testTag("tama_btn_back"),
@@ -1511,7 +1696,7 @@ private fun ActiveTamagotchiHabitat(
             label = "Left",
             isPrimary = false,
             onClick = {
-              cheatDetector.onInput(CheatInput.BTN_LEFT)
+              if (BuildConfig.DEBUG) cheatDetector.onInput(CheatInput.BTN_LEFT)
               handleLeftButton()
             },
             modifier = Modifier.weight(1f).testTag("tama_btn_left"),
@@ -1521,7 +1706,7 @@ private fun ActiveTamagotchiHabitat(
             label = "Right",
             isPrimary = false,
             onClick = {
-              cheatDetector.onInput(CheatInput.BTN_RIGHT)
+              if (BuildConfig.DEBUG) cheatDetector.onInput(CheatInput.BTN_RIGHT)
               handleRightButton()
             },
             modifier = Modifier.weight(1f).testTag("tama_btn_right"),
@@ -1531,7 +1716,7 @@ private fun ActiveTamagotchiHabitat(
             label = "Enter",
             isPrimary = true,
             onClick = {
-              if (cheatDetector.onInput(CheatInput.BTN_ENTER)) {
+              if (BuildConfig.DEBUG && cheatDetector.onInput(CheatInput.BTN_ENTER)) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 lcdMode = LcdMode.Idle
                 showTimeTravelDialog = true
@@ -1546,7 +1731,7 @@ private fun ActiveTamagotchiHabitat(
     }
   }
 
-  if (showTimeTravelDialog) {
+  if (BuildConfig.DEBUG && showTimeTravelDialog) {
     TimeTravelBackdoorDialog(
       snapshot = snapshot,
       ageLabel = ageLabel,
@@ -1554,6 +1739,7 @@ private fun ActiveTamagotchiHabitat(
       onAdvanceTime = onAdvanceTime,
       onResetTimeOffset = onResetTimeOffset,
       onSetSickForTesting = onSetSickForTesting,
+      onTriggerTestRequest = onTriggerTestRequest,
       onDismiss = { showTimeTravelDialog = false },
     )
   }
@@ -1602,6 +1788,44 @@ private fun ActiveTamagotchiHabitat(
         }
       },
       onDismiss = { if (!isBusy) showResetDialog = false },
+    )
+  }
+
+  if (showSitterDialog) {
+    PetSitterDialog(
+      snapshot = snapshot,
+      effectiveNowMillis = effectiveNowMillis,
+      adReady = rewardedAdController.isReady,
+      isBusy = isBusy,
+      onWatchAd = {
+        rewardedAdController.show(
+          onRewardEarned = {
+            showSitterDialog = false
+            onHireSitter(SitterHireMethod.AD)
+          },
+          onUnavailable = { message ->
+            onShowMessage(message)
+          },
+        )
+      },
+      onPayCoins = {
+        showSitterDialog = false
+        onHireSitter(SitterHireMethod.COINS)
+      },
+      onDismiss = { showSitterDialog = false },
+    )
+  }
+
+  if (showRetireDialog) {
+    RetirePetDialog(
+      snapshot = snapshot,
+      isBusy = isBusy,
+      onConfirmRetire = { keepAccessory ->
+        onRetirePet(activePetProfile, keepAccessory) {
+          showRetireDialog = false
+        }
+      },
+      onDismiss = { if (!isBusy) showRetireDialog = false },
     )
   }
 }
@@ -1859,6 +2083,7 @@ private fun selectionIcon(selection: TamagotchiSelection, sleeping: Boolean): Im
   TamagotchiSelection.CLEANUP -> Icons.Filled.CleaningServices
   TamagotchiSelection.STATS -> Icons.Filled.Assessment
   TamagotchiSelection.SHOP -> Icons.Filled.Storefront
+  TamagotchiSelection.SITTER -> Icons.Filled.ChildCare
 }
 
 @Composable
@@ -1938,16 +2163,19 @@ private fun PetSlotsBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
+              val sitterActive = liveSnap.isSitterActive(effectiveNowMillis)
               val subLabel = when {
                 liveSnap.stage == EvolutionStage.EGG -> "Egg"
                 liveSnap.sick -> "Sick!"
+                sitterActive -> "Sitter"
                 liveSnap.poopPresent -> "Mess!"
                 liveSnap.mood == PetMood.HUNGRY -> "Hungry"
                 else -> liveSnap.stage.displayName
               }
               val subColor = when {
-                liveSnap.sick || liveSnap.poopPresent || liveSnap.mood == PetMood.HUNGRY ->
+                liveSnap.sick || (!sitterActive && (liveSnap.poopPresent || liveSnap.mood == PetMood.HUNGRY)) ->
                   MaterialTheme.colorScheme.error
+                sitterActive -> MaterialTheme.colorScheme.secondary
                 isActive -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
               }
@@ -1994,7 +2222,14 @@ private fun TamagotchiLcdViewport(
   snapshot: PetSnapshot,
   roomTheme: RoomTheme,
   ageLabel: String,
+  effectiveNowMillis: Long,
   lcdMode: LcdMode,
+  dailyCheckInReward: DailyCheckInReward?,
+  sitterExpiredPetName: String?,
+  miniGameQuotaStatus: MiniGameQuotaStatus,
+  activePetRequest: PetRequest?,
+  adReady: Boolean,
+  adClaimsRemaining: Int,
   actionBounce: Boolean,
   floatingPopup: String?,
   walkFractionProvider: () -> Float,
@@ -2014,11 +2249,14 @@ private fun TamagotchiLcdViewport(
   animSyringeStep: Int,
   mopProgressProvider: () -> Float,
   mopWiped: Boolean,
+  onDismissDailyCheckIn: () -> Unit,
+  onDismissSitterExpired: () -> Unit,
   onSelectCategory: (FoodCategory) -> Unit,
   onSelectFood: (FoodItem) -> Unit,
   onOpenMiniGame: (Int, PetMiniGameSpec) -> Unit,
   onDragSnackBasket: (Float) -> Unit,
-  onFinishMiniGame: (String, Int) -> Unit,
+  onWatchAdForDouble: (onEarned: () -> Unit) -> Unit,
+  onFinishMiniGame: (String, Int, MiniGameEngine, Int, Boolean) -> Unit,
   onPrevStatsPage: () -> Unit,
   onNextStatsPage: () -> Unit,
   onCheatSwipe: (CheatInput) -> Unit,
@@ -2028,7 +2266,7 @@ private fun TamagotchiLcdViewport(
   val effectiveLcdFloor = if (isLightsOffScreen) Color(0xFF151B2B) else Color(roomTheme.lcdFloorHex).copy(alpha = 0.85f)
   val density = LocalDensity.current
   val swipeMinPx = with(density) { 24.dp.toPx() }
-  val cheatSwipeModifier = if (lcdMode !is LcdMode.ActiveMiniGame) {
+  val cheatSwipeModifier = if (BuildConfig.DEBUG && lcdMode !is LcdMode.ActiveMiniGame) {
     Modifier.pointerInput(Unit) {
       var totalDx = 0f
       var totalDy = 0f
@@ -2086,13 +2324,88 @@ private fun TamagotchiLcdViewport(
 
     when (lcdMode) {
       LcdMode.Idle -> {
-        if (snapshot.sick || snapshot.sleeping) {
+        val sitterActive = snapshot.isSitterActive(effectiveNowMillis)
+        val liveRequest = activePetRequest?.takeIf {
+          !snapshot.sleeping && snapshot.stage != EvolutionStage.EGG && it.isActive(effectiveNowMillis)
+        }
+        if (liveRequest != null) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            modifier = Modifier
+              .align(Alignment.TopStart)
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+              .testTag("lcd_pet_request_bubble"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              when (liveRequest.kind) {
+                PetRequestKind.FOOD -> PixelFoodOrPropSprite(
+                  propId = liveRequest.foodId.ifBlank { "chicken" },
+                  modifier = Modifier.size(20.dp),
+                )
+                PetRequestKind.PLAY -> Icon(
+                  Icons.Filled.SportsEsports,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+                PetRequestKind.EDUCATION -> Icon(
+                  Icons.Filled.School,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+                PetRequestKind.MUSIC -> Icon(
+                  Icons.Filled.MusicNote,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+              Text(
+                text = liveRequest.shortPrompt(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+              )
+              Text(
+                text = PetRequestEngine.formatRemainingShort(liveRequest.remainingMillis(effectiveNowMillis)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+        if (snapshot.sick || snapshot.sleeping || sitterActive) {
           Row(
             modifier = Modifier
               .align(Alignment.TopEnd)
               .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
+            if (sitterActive) {
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.testTag("lcd_sitter_badge"),
+              ) {
+                Text(
+                  text = "SITTER",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+            }
             if (snapshot.sick) {
               Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -2257,6 +2570,16 @@ private fun TamagotchiLcdViewport(
               )
             }
           }
+          if (sitterActive) {
+            PixelFoodOrPropSprite(
+              propId = "pet_sitter",
+              modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 22.dp)
+                .size(44.dp)
+                .testTag("lcd_sitter_sprite"),
+            )
+          }
         } else {
           var sickShiverStep by remember { mutableIntStateOf(0) }
           LaunchedEffect(snapshot.sick) {
@@ -2286,7 +2609,8 @@ private fun TamagotchiLcdViewport(
             val maxXPx = with(density) { maxWidth.toPx() }
             val sickSideMarginPx = if (snapshot.sick) with(density) { 26.dp.toPx() } else 0f
             val poopReservePx = if (snapshot.poopPresent) with(density) { 58.dp.toPx() } else 0f
-            val maxTravelPx = (maxXPx - spritePx - poopReservePx - sickSideMarginPx * 2f)
+            val sitterReservePx = if (sitterActive) with(density) { 54.dp.toPx() } else 0f
+            val maxTravelPx = (maxXPx - spritePx - poopReservePx - sitterReservePx - sickSideMarginPx * 2f)
               .coerceAtLeast(0f)
             val shiverXPx = when {
               !snapshot.sick -> 0
@@ -2361,6 +2685,15 @@ private fun TamagotchiLcdViewport(
                   .padding(end = 6.dp, bottom = 4.dp)
                   .size(46.dp)
                   .testTag("lcd_poop_sprite"),
+              )
+            } else if (sitterActive) {
+              PixelFoodOrPropSprite(
+                propId = "pet_sitter",
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(end = 6.dp, bottom = 4.dp)
+                  .size(44.dp)
+                  .testTag("lcd_sitter_sprite"),
               )
             }
           }
@@ -2464,13 +2797,14 @@ private fun TamagotchiLcdViewport(
 
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             items.forEachIndexed { idx, food ->
               val focused = idx == lcdMode.focusedIndex
+              val affordable = snapshot.coins >= food.priceCoins
               Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = if (focused) {
                   MaterialTheme.colorScheme.primaryContainer
                 } else {
@@ -2478,39 +2812,66 @@ private fun TamagotchiLcdViewport(
                 },
                 modifier = Modifier
                   .weight(1f)
-                  .clip(RoundedCornerShape(14.dp))
+                  .alpha(if (affordable) 1f else 0.58f)
+                  .clip(RoundedCornerShape(12.dp))
                   .border(
                     width = if (focused) 2.5.dp else 1.dp,
                     color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                   )
                   .clickable { onSelectFood(food) }
                   .minimumInteractiveComponentSize()
                   .testTag("food_item_${food.id}"),
               ) {
                 Column(
-                  modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                  modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                   PixelFoodOrPropSprite(
                     propId = food.id,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(40.dp),
                   )
                   Text(
                     text = food.name,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                   val scaledGain = StatDecayEngine.hungerGainForStage(food.hungerGain, snapshot.stage)
                   Text(
                     text = "+$scaledGain HGR",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                   )
+                  Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (food.priceCoins == 0) {
+                      MaterialTheme.colorScheme.secondaryContainer
+                    } else if (affordable) {
+                      MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.errorContainer
+                    },
+                  ) {
+                    Text(
+                      text = if (food.priceCoins == 0) "FREE" else "${food.priceCoins}c",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = if (food.priceCoins == 0) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                      } else if (affordable) {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                      } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                      },
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                  }
                 }
               }
             }
@@ -2528,6 +2889,7 @@ private fun TamagotchiLcdViewport(
         GameMenuLcd(
           species = snapshot.species,
           focusedIndex = lcdMode.focusedIndex,
+          quotaStatus = miniGameQuotaStatus,
           onSelectGame = onOpenMiniGame,
         )
       }
@@ -2540,7 +2902,12 @@ private fun TamagotchiLcdViewport(
           hopTrigger = hopTrigger,
           focusedCellIndex = miniGameCellIndex,
           actionTrigger = miniGameActionTrigger,
-          onFinish = { coins -> onFinishMiniGame(lcdMode.spec.title, coins) },
+          adReady = adReady,
+          adClaimsRemaining = adClaimsRemaining,
+          onWatchAdForDouble = onWatchAdForDouble,
+          onFinish = { score, coins, doubledWithAd ->
+            onFinishMiniGame(lcdMode.spec.title, coins, lcdMode.spec.engine, score, doubledWithAd)
+          },
         )
       }
 
@@ -2549,6 +2916,7 @@ private fun TamagotchiLcdViewport(
           snapshot = snapshot,
           ageLabel = ageLabel,
           page = lcdMode.page,
+          effectiveNowMillis = effectiveNowMillis,
           onPrevPage = onPrevStatsPage,
           onNextPage = onNextStatsPage,
         )
@@ -2681,7 +3049,242 @@ private fun TamagotchiLcdViewport(
         )
       }
     }
+
+    if (dailyCheckInReward != null) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.28f))
+          .padding(18.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(2.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .testTag("lcd_daily_checkin_popup"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = if (dailyCheckInReward.wasReset) {
+                "DAILY LOGIN • DAY 1/7"
+              } else {
+                "DAILY LOGIN • DAY ${dailyCheckInReward.dayInCycle}/7"
+              },
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = "+${dailyCheckInReward.coinsAwarded} COINS",
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              DailyCheckInEngine.REWARD_CYCLE.forEachIndexed { idx, coins ->
+                val dayNum = idx + 1
+                val active = dayNum == dailyCheckInReward.dayInCycle
+                val claimed = dayNum < dailyCheckInReward.dayInCycle
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = when {
+                    active -> MaterialTheme.colorScheme.primary
+                    claimed -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                  },
+                ) {
+                  Text(
+                    text = "$coins",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = when {
+                      active -> MaterialTheme.colorScheme.onPrimary
+                      claimed -> MaterialTheme.colorScheme.onSecondaryContainer
+                      else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                  )
+                }
+              }
+            }
+            Button(
+              onClick = onDismissDailyCheckIn,
+              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("lcd_daily_checkin_ok"),
+            ) {
+              Text("Nice!", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        }
+      }
+    } else if (sitterExpiredPetName != null) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.28f))
+          .padding(18.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(2.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .testTag("lcd_sitter_expired_popup"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            PixelFoodOrPropSprite(
+              propId = "pet_sitter",
+              modifier = Modifier.size(40.dp),
+            )
+            Text(
+              text = "Sitter has left. $sitterExpiredPetName was well looked after.",
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+            )
+            Button(
+              onClick = onDismissSitterExpired,
+              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("lcd_sitter_expired_ok"),
+            ) {
+              Text("OK", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        }
+      }
+    }
   }
+}
+
+@Composable
+private fun PetSitterDialog(
+  snapshot: PetSnapshot,
+  effectiveNowMillis: Long,
+  adReady: Boolean,
+  isBusy: Boolean,
+  onWatchAd: () -> Unit,
+  onPayCoins: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val isActive = snapshot.isSitterActive(effectiveNowMillis)
+  val remainingMs = snapshot.sitterRemainingMillis(effectiveNowMillis)
+  val todayEpochDay = DailyCheckInEngine.localEpochDay(
+    effectiveNowMillis,
+    TimeZone.getDefault().getOffset(effectiveNowMillis).toLong(),
+  )
+  val usedToday = snapshot.sitterHiresUsedToday(todayEpochDay)
+  val remainingToday = (PetSnapshot.SITTER_MAX_HIRES_PER_DAY - usedToday).coerceAtLeast(0)
+  val canAffordCoins = snapshot.coins >= PetSnapshot.SITTER_COST_COINS
+  val canHire = !isActive && remainingToday > 0 && !isBusy
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      PixelFoodOrPropSprite(
+        propId = "pet_sitter",
+        modifier = Modifier.size(44.dp),
+      )
+    },
+    title = { Text("Pet Sitter", style = MaterialTheme.typography.titleLarge) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Hire a sitter for 3 hours. They'll keep ${snapshot.name} fed, clean and rested while you're away.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = if (isActive) {
+            MaterialTheme.colorScheme.secondaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceVariant
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            if (isActive) {
+              Text(
+                text = "Sitter: ${PetSitterEngine.formatRemaining(remainingMs)}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.testTag("sitter_active_status"),
+              )
+            }
+            Text(
+              text = "$remainingToday/${PetSnapshot.SITTER_MAX_HIRES_PER_DAY} hires left today for ${snapshot.name}",
+              style = MaterialTheme.typography.labelMedium,
+              color = if (isActive) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+          }
+        }
+        if (canHire) {
+          if (adReady) {
+            Button(
+              onClick = onWatchAd,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sitter_hire_ad_button"),
+            ) {
+              Text("Watch an ad")
+            }
+          }
+          FilledTonalButton(
+            onClick = onPayCoins,
+            enabled = canAffordCoins,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("sitter_hire_coins_button"),
+          ) {
+            Text("Pay ${PetSnapshot.SITTER_COST_COINS} Coins")
+          }
+          if (!canAffordCoins) {
+            val needed = PetSnapshot.SITTER_COST_COINS - snapshot.coins
+            Text(
+              text = "Need $needed more coin${if (needed == 1) "" else "s"} (you have ${snapshot.coins}).",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+        } else if (!isActive) {
+          Text(
+            text = "Daily sitter limit reached. Try again tomorrow!",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(if (canHire) "Cancel" else "Close")
+      }
+    },
+  )
 }
 
 @Composable
@@ -2764,6 +3367,73 @@ private fun LocalTestModeBanner(
 }
 
 @Composable
+private fun RetirePetDialog(
+  snapshot: PetSnapshot,
+  isBusy: Boolean,
+  onConfirmRetire: (Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val equippedAccessory = remember(snapshot.equippedAccessoryId) {
+    AccessoryCatalog.findById(snapshot.equippedAccessoryId)
+  }
+  var keepAccessory by remember(snapshot.equippedAccessoryId) { mutableStateOf(true) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.CollectionsBookmark,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = { Text("Retire ${snapshot.name} to Album?", style = MaterialTheme.typography.titleLarge) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "${snapshot.name} will be saved forever in your Album with their species and name. This frees the slot and grants a one-time +${EconomyConfig.RETIRE_BONUS_COINS} coin bonus.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        if (equippedAccessory != null) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable { keepAccessory = !keepAccessory }
+              .minimumInteractiveComponentSize()
+              .testTag("retire_keep_accessory_row"),
+          ) {
+            Checkbox(
+              checked = keepAccessory,
+              onCheckedChange = { keepAccessory = it },
+              modifier = Modifier.testTag("retire_keep_accessory_checkbox"),
+            )
+            Text(
+              text = "Keep ${equippedAccessory.name} for future pets",
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirmRetire(equippedAccessory != null && keepAccessory) },
+        enabled = !isBusy,
+        modifier = Modifier.testTag("confirm_retire_pet_button"),
+      ) {
+        Text(if (isBusy) "Retiring..." else "Retire (+${EconomyConfig.RETIRE_BONUS_COINS}c)")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isBusy) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
 private fun TimeTravelBackdoorDialog(
   snapshot: PetSnapshot,
   ageLabel: String,
@@ -2771,6 +3441,7 @@ private fun TimeTravelBackdoorDialog(
   onAdvanceTime: (Long) -> Unit,
   onResetTimeOffset: () -> Unit,
   onSetSickForTesting: (Boolean) -> Unit,
+  onTriggerTestRequest: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val totalSec = (timeOffsetMillis / 1000L).coerceAtLeast(0L)
@@ -2875,6 +3546,19 @@ private fun TimeTravelBackdoorDialog(
               }
             )
           }
+        }
+        val canRequest = snapshot.stage != EvolutionStage.EGG && !snapshot.sleeping
+        OutlinedButton(
+          onClick = {
+            onTriggerTestRequest()
+            onDismiss()
+          },
+          enabled = canRequest,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cheat_trigger_request_button"),
+        ) {
+          Text(if (canRequest) "Trigger Pet Request (Test)" else "Pet Request (Awake Non-Egg)")
         }
       }
     },

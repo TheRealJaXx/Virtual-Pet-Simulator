@@ -69,7 +69,7 @@ service cloud.firestore {
              data.equippedThemeId.size() >= 1 &&
              data.equippedThemeId.size() <= 40 &&
              data.unlockedThemes is list &&
-             data.unlockedThemes.size() <= 10 &&
+             data.unlockedThemes.size() <= 20 &&
              (data.unlockedThemes.size() == 0 || data.unlockedThemes[0] is string) &&
              data.checkInStreak is int && data.checkInStreak >= 0 && data.checkInStreak <= 10000 &&
              data.lastCheckInEpochDay is int && data.lastCheckInEpochDay >= 0 && data.lastCheckInEpochDay <= 100000 &&
@@ -80,14 +80,18 @@ service cloud.firestore {
              (!('poopCreatedAtMillis' in data) || (data.poopCreatedAtMillis is int && data.poopCreatedAtMillis >= 0)) &&
              (!('lastPoopAtMillis' in data) || (data.lastPoopAtMillis is int && data.lastPoopAtMillis >= 0)) &&
              (!('lowHungerSinceMillis' in data) || (data.lowHungerSinceMillis is int && data.lowHungerSinceMillis >= 0)) &&
-             (!('sick' in data) || data.sick is bool) &&
-             (!('species' in data) || isValidSpecies(data.species));
+              (!('sick' in data) || data.sick is bool) &&
+              (!('species' in data) || isValidSpecies(data.species)) &&
+              (!('sitterUntilMillis' in data) || (data.sitterUntilMillis is int && data.sitterUntilMillis >= 0)) &&
+              (!('sitterHiresToday' in data) || (data.sitterHiresToday is int && data.sitterHiresToday >= 0 && data.sitterHiresToday <= 100)) &&
+              (!('sitterHireEpochDay' in data) || (data.sitterHireEpochDay is int && data.sitterHireEpochDay >= 0 && data.sitterHireEpochDay <= 100000));
     }
 
     function isValidActionType(actionType) {
       return actionType in [
         'HATCH', 'FEED', 'CLEAN', 'PLAY', 'EDUCATION', 'MUSIC', 'HEALTH',
-        'SLEEP', 'WAKE', 'CHECK_IN', 'MINI_GAME', 'REWARD_AD', 'SHOP_BUY', 'EVOLVE'
+        'SLEEP', 'WAKE', 'CHECK_IN', 'MINI_GAME', 'REWARD_AD', 'SHOP_BUY', 'EVOLVE', 'SITTER',
+        'PET_REQUEST', 'GOAL_CLAIM', 'RETIRE'
       ];
     }
 
@@ -128,6 +132,7 @@ service cloud.firestore {
                          'checkInStreak', 'lastCheckInEpochDay',
                          'health', 'education', 'music',
                          'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
+                         'sitterUntilMillis', 'sitterHiresToday', 'sitterHireEpochDay',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
@@ -151,6 +156,7 @@ service cloud.firestore {
                          'checkInStreak', 'lastCheckInEpochDay',
                          'health', 'education', 'music',
                          'poopPresent', 'poopCreatedAtMillis', 'lastPoopAtMillis', 'lowHungerSinceMillis', 'sick',
+                         'sitterUntilMillis', 'sitterHiresToday', 'sitterHireEpochDay',
                          'updatedAt'
                        ]);
 
@@ -179,23 +185,50 @@ service cloud.firestore {
     }
 
     match /users/{userId}/settings/{settingId} {
-      allow get: if isOwner(userId) && settingId == 'security';
+      allow get: if isOwner(userId) && (settingId == 'security' || settingId == 'economy');
       allow list: if false;
 
       allow create, update: if isOwner(userId) &&
-                               settingId == 'security' &&
-                               incoming().keys().hasAll(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
-                               incoming().userId == request.auth.uid &&
-                               incoming().saltHex is string &&
-                               incoming().saltHex.size() >= 16 &&
-                               incoming().saltHex.size() <= 64 &&
-                               incoming().hashHex is string &&
-                               incoming().hashHex.size() == 64 &&
-                               incoming().updatedAt is timestamp &&
-                               incoming().updatedAt <= request.time;
+                               (
+                                 (settingId == 'security' &&
+                                   incoming().keys().hasAll(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
+                                   incoming().keys().hasOnly(['userId', 'saltHex', 'hashHex', 'updatedAt']) &&
+                                   incoming().userId == request.auth.uid &&
+                                   incoming().saltHex is string &&
+                                   incoming().saltHex.size() >= 16 &&
+                                   incoming().saltHex.size() <= 64 &&
+                                   incoming().hashHex is string &&
+                                   incoming().hashHex.size() == 64 &&
+                                   incoming().updatedAt is timestamp &&
+                                   incoming().updatedAt <= request.time) ||
+                                 (settingId == 'economy' &&
+                                   incoming().keys().hasAll([
+                                     'userId', 'adClaimsToday', 'adClaimEpochDay', 'pendingBonusCoins',
+                                     'goalsEpochDay', 'goalsEpochWeek', 'dailyGoalsJson', 'weeklyGoalJson',
+                                     'albumStagesJson', 'albumAccessories', 'albumThemes', 'retiredPetsJson', 'updatedAt'
+                                   ]) &&
+                                   incoming().keys().hasOnly([
+                                     'userId', 'adClaimsToday', 'adClaimEpochDay', 'pendingBonusCoins',
+                                     'goalsEpochDay', 'goalsEpochWeek', 'dailyGoalsJson', 'weeklyGoalJson',
+                                     'albumStagesJson', 'albumAccessories', 'albumThemes', 'retiredPetsJson', 'updatedAt'
+                                   ]) &&
+                                   incoming().userId == request.auth.uid &&
+                                   incoming().adClaimsToday is int && incoming().adClaimsToday >= 0 && incoming().adClaimsToday <= 100 &&
+                                   incoming().adClaimEpochDay is int && incoming().adClaimEpochDay >= 0 && incoming().adClaimEpochDay <= 100000 &&
+                                   incoming().pendingBonusCoins is int && incoming().pendingBonusCoins >= 0 && incoming().pendingBonusCoins <= 100000 &&
+                                   incoming().goalsEpochDay is int && incoming().goalsEpochDay >= 0 && incoming().goalsEpochDay <= 100000 &&
+                                   incoming().goalsEpochWeek is int && incoming().goalsEpochWeek >= 0 && incoming().goalsEpochWeek <= 20000 &&
+                                   incoming().dailyGoalsJson is string && incoming().dailyGoalsJson.size() <= 4000 &&
+                                   incoming().weeklyGoalJson is string && incoming().weeklyGoalJson.size() <= 2000 &&
+                                   incoming().albumStagesJson is string && incoming().albumStagesJson.size() <= 4000 &&
+                                   incoming().albumAccessories is list && incoming().albumAccessories.size() <= 30 &&
+                                   incoming().albumThemes is list && incoming().albumThemes.size() <= 20 &&
+                                   incoming().retiredPetsJson is string && incoming().retiredPetsJson.size() <= 16000 &&
+                                   incoming().updatedAt is timestamp &&
+                                   incoming().updatedAt <= request.time)
+                               );
 
-      allow delete: if isOwner(userId) && settingId == 'security';
+      allow delete: if isOwner(userId) && (settingId == 'security' || settingId == 'economy');
     }
   }
 }

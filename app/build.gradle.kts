@@ -20,7 +20,6 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    manifestPlaceholders["ADMOB_APP_ID"] = "ca-app-pub-3940256099942544~3347511713"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -43,14 +42,22 @@ android {
 
   buildTypes {
     release {
+      val releaseAdMobAppId = (
+        (project.findProperty("ADMOB_APP_ID") as? String)
+          ?: System.getenv("ADMOB_APP_ID")
+          ?: ""
+        ).takeIf { it.isNotBlank() && !it.startsWith("ca-app-pub-3940256099942544") } ?: ""
+      manifestPlaceholders["ADMOB_APP_ID"] = releaseAdMobAppId
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      manifestPlaceholders["ADMOB_APP_ID"] = "ca-app-pub-3940256099942544~3347511713"
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -130,6 +137,8 @@ dependencies {
   // implementation(libs.androidx.glance.material3)
   // implementation(libs.play.services.wearable)
   implementation(libs.play.services.ads)
+  implementation(libs.user.messaging.platform)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.kotlinx.coroutines.play.services)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)

@@ -9,4 +9,6 @@
     <string name="continue_without_sign_in">Continue Without Sign-In (Test Mode)</string>
     <string name="local_mode_badge">Local Test Mode — Saved on this device only</string>
     <string name="local_mode_sign_in_cta">Sign In</string>
+    <string name="notification_channel_name">PocketPal Care Alerts</string>
+    <string name="notification_channel_desc">Reminders when your pet is hungry, messy, sick, or ready to hatch.</string>
 </resources>

@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdListener
@@ -38,13 +40,19 @@ import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.ump.ConsentRequestParameters
+import com.google.android.ump.UserMessagingPlatform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 private tailrec fun Context?.findActivity(): Activity? = when (this) {
   is Activity -> this
@@ -52,13 +60,116 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
   else -> null
 }
 
+object AdConsentManager {
+  private const val TAG = "AdConsentManager"
+  private val consentRequested = AtomicBoolean(false)
+
+  private val _canRequestAds = MutableStateFlow(false)
+  val canRequestAds: StateFlow<Boolean> = _canRequestAds.asStateFlow()
+
+  private val _consentResolved = MutableStateFlow(false)
+  val consentResolved: StateFlow<Boolean> = _consentResolved.asStateFlow()
+
+  fun gatherConsent(activity: Activity, onComplete: (Boolean) -> Unit = {}) {
+    if (!AdMobManager.hasConfiguredAdAppId()) {
+      _canRequestAds.value = false
+      _consentResolved.value = true
+      onComplete(false)
+      return
+    }
+    val consentInformation = runCatching {
+      UserMessagingPlatform.getConsentInformation(activity)
+    }.getOrElse { err ->
+      Log.w(TAG, "UMP unavailable: ${err.message}")
+      _canRequestAds.value = false
+      _consentResolved.value = true
+      onComplete(false)
+      return
+    }
+
+    if (consentInformation.canRequestAds()) {
+      _canRequestAds.value = true
+    }
+
+    if (!consentRequested.compareAndSet(false, true)) {
+      val allowed = consentInformation.canRequestAds()
+      _canRequestAds.value = allowed
+      onComplete(allowed)
+      return
+    }
+
+    val params = ConsentRequestParameters.Builder()
+      .setTagForUnderAgeOfConsent(false)
+      .build()
+
+    consentInformation.requestConsentInfoUpdate(
+      activity,
+      params,
+      {
+        UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { formError ->
+          if (formError != null) {
+            Log.w(TAG, "UMP consent form warning: ${formError.message}")
+          }
+          val allowed = consentInformation.canRequestAds()
+          _canRequestAds.value = allowed
+          _consentResolved.value = true
+          onComplete(allowed)
+        }
+      },
+      { requestError ->
+        Log.w(TAG, "UMP consent info update failed: ${requestError.message}")
+        val allowed = consentInformation.canRequestAds()
+        _canRequestAds.value = allowed
+        _consentResolved.value = true
+        onComplete(allowed)
+      },
+    )
+  }
+}
+
 object AdMobManager {
   private const val TAG = "AdMobManager"
+  private const val GOOGLE_TEST_PUBLISHER_PREFIX = "ca-app-pub-3940256099942544"
+  private const val DEBUG_TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/9214589741"
+  private const val DEBUG_TEST_REWARDED_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
+
   private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val initLock = Any()
   private var initDeferred: CompletableDeferred<Boolean>? = null
 
+  fun isTestAdId(id: String): Boolean = id.startsWith(GOOGLE_TEST_PUBLISHER_PREFIX)
+
+  fun hasConfiguredAdAppId(): Boolean {
+    val appId = BuildConfig.ADMOB_APP_ID.trim()
+    return if (BuildConfig.DEBUG) {
+      true
+    } else {
+      appId.isNotBlank() && !isTestAdId(appId)
+    }
+  }
+
+  fun resolveBannerUnitId(): String? {
+    val configured = BuildConfig.ADMOB_BANNER_AD_UNIT_ID.trim()
+    return if (BuildConfig.DEBUG) {
+      configured.ifBlank { DEBUG_TEST_BANNER_UNIT_ID }
+    } else {
+      configured.takeIf { it.isNotBlank() && !isTestAdId(it) }
+    }
+  }
+
+  fun resolveRewardedUnitId(): String? {
+    val configured = BuildConfig.ADMOB_REWARDED_AD_UNIT_ID.trim()
+    return if (BuildConfig.DEBUG) {
+      configured.ifBlank { DEBUG_TEST_REWARDED_UNIT_ID }
+    } else {
+      configured.takeIf { it.isNotBlank() && !isTestAdId(it) }
+    }
+  }
+
   suspend fun ensureInitialized(context: Context): Boolean {
+    if (!hasConfiguredAdAppId()) return false
+    if (!AdConsentManager.canRequestAds.value) return false
+
     val existing = synchronized(initLock) {
       val current = initDeferred
       if (current != null) {
@@ -100,9 +211,14 @@ fun CozyAdBanner(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val unitId = remember {
-    BuildConfig.ADMOB_BANNER_AD_UNIT_ID.ifBlank { "ca-app-pub-3940256099942544/9214589741" }
+  val unitId = remember { AdMobManager.resolveBannerUnitId() }
+  val canRequestAds by AdConsentManager.canRequestAds.collectAsStateWithLifecycle()
+
+  if (unitId == null) {
+    // Release build with no production AdMob unit ID configured: skip ad loading cleanly.
+    return
   }
+
   var adLoaded by remember { mutableStateOf(false) }
   var bannerView by remember { mutableStateOf<AdView?>(null) }
   var isDisposed by remember { mutableStateOf(false) }
@@ -113,6 +229,18 @@ fun CozyAdBanner(
       isDisposed = true
       runCatching { bannerView?.destroy() }
       bannerView = null
+    }
+  }
+
+  LaunchedEffect(canRequestAds, bannerView) {
+    val view = bannerView ?: return@LaunchedEffect
+    if (!canRequestAds || isDisposed) return@LaunchedEffect
+    if (AdMobManager.ensureInitialized(context) && !isDisposed) {
+      withContext(Dispatchers.Main) {
+        if (!isDisposed) {
+          runCatching { view.loadAd(AdRequest.Builder().build()) }
+        }
+      }
     }
   }
 
@@ -139,41 +267,43 @@ fun CozyAdBanner(
           modifier = Modifier.padding(vertical = 12.dp),
         )
       }
-      AndroidView(
-        factory = { ctx ->
-          runCatching {
-            AdView(ctx).apply {
-              setAdSize(AdSize.BANNER)
-              adUnitId = unitId
-              adListener = object : AdListener() {
-                override fun onAdLoaded() {
-                  adLoaded = true
-                }
+      if (canRequestAds) {
+        AndroidView(
+          factory = { ctx ->
+            runCatching {
+              AdView(ctx).apply {
+                setAdSize(AdSize.BANNER)
+                adUnitId = unitId
+                adListener = object : AdListener() {
+                  override fun onAdLoaded() {
+                    adLoaded = true
+                  }
 
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                  adLoaded = false
-                  Log.d("AdMobBanner", "Banner ad not loaded: ${error.message}")
+                  override fun onAdFailedToLoad(error: LoadAdError) {
+                    adLoaded = false
+                    Log.d("AdMobBanner", "Banner ad not loaded: ${error.message}")
+                  }
                 }
-              }
-            }.also { view ->
-              bannerView = view
-              scope.launch {
-                if (AdMobManager.ensureInitialized(ctx) && !isDisposed) {
-                  withContext(Dispatchers.Main) {
-                    if (!isDisposed) {
-                      runCatching { view.loadAd(AdRequest.Builder().build()) }
+              }.also { view ->
+                bannerView = view
+                scope.launch {
+                  if (AdMobManager.ensureInitialized(ctx) && !isDisposed) {
+                    withContext(Dispatchers.Main) {
+                      if (!isDisposed) {
+                        runCatching { view.loadAd(AdRequest.Builder().build()) }
+                      }
                     }
                   }
                 }
               }
+            }.getOrElse { err ->
+              Log.w("AdMobBanner", "Banner view skipped: ${err.message}")
+              android.widget.Space(ctx)
             }
-          }.getOrElse { err ->
-            Log.w("AdMobBanner", "Banner view skipped: ${err.message}")
-            android.widget.Space(ctx)
-          }
-        },
-        modifier = Modifier.fillMaxWidth(),
-      )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
     }
   }
 }
@@ -188,10 +318,19 @@ class RewardedAdController(
   var isLoading by mutableStateOf(false)
     private set
 
-  private val unitId: String =
-    BuildConfig.ADMOB_REWARDED_AD_UNIT_ID.ifBlank { "ca-app-pub-3940256099942544/5224354917" }
+  private val unitId: String? = AdMobManager.resolveRewardedUnitId()
 
   fun preload() {
+    val activeUnitId = unitId ?: run {
+      isReady = false
+      isLoading = false
+      return
+    }
+    if (!AdConsentManager.canRequestAds.value) {
+      isReady = false
+      isLoading = false
+      return
+    }
     if (isLoading || rewardedAd != null) return
     isLoading = true
     val appCtx = context.applicationContext
@@ -206,7 +345,7 @@ class RewardedAdController(
         withContext(Dispatchers.Main) {
           RewardedAd.load(
             appCtx,
-            unitId,
+            activeUnitId,
             AdRequest.Builder().build(),
             object : RewardedAdLoadCallback() {
               override fun onAdLoaded(ad: RewardedAd) {
@@ -238,7 +377,20 @@ class RewardedAdController(
     onRewardEarned: () -> Unit,
     onUnavailable: (String) -> Unit,
   ) {
+    if (unitId == null) {
+      onUnavailable("Sponsor videos are not configured in this build.")
+      return
+    }
     val activity = context.findActivity()
+    if (!AdConsentManager.canRequestAds.value) {
+      if (activity != null) {
+        AdConsentManager.gatherConsent(activity) { allowed ->
+          if (allowed) preload()
+        }
+      }
+      onUnavailable("Privacy consent is required before loading ads.")
+      return
+    }
     val ad = rewardedAd
     if (activity == null || ad == null) {
       onUnavailable("Ad is still warming up—try again in a moment!")
@@ -269,9 +421,12 @@ class RewardedAdController(
 fun rememberRewardedAdController(): RewardedAdController {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val canRequestAds by AdConsentManager.canRequestAds.collectAsStateWithLifecycle()
   val controller = remember(context, scope) { RewardedAdController(context, scope) }
-  DisposableEffect(controller) {
-    controller.preload()
+  DisposableEffect(controller, canRequestAds) {
+    if (canRequestAds) {
+      controller.preload()
+    }
     onDispose { }
   }
   return controller

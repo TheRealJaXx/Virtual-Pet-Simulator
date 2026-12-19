@@ -41,6 +41,9 @@ data class PetProfile(
   val unlockedThemes: List<String> = listOf("COTTAGE_DAY"),
   val checkInStreak: Long = 0L,
   val lastCheckInEpochDay: Long = 0L,
+  val sitterUntilMillis: Long = 0L,
+  val sitterHiresToday: Long = 0L,
+  val sitterHireEpochDay: Long = 0L,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -74,6 +77,9 @@ data class PetProfile(
       lastCheckInEpochDay = lastCheckInEpochDay.toInt().coerceAtLeast(0),
       createdAtMillis = createdMillis,
       updatedAtMillis = updatedMillis,
+      sitterUntilMillis = sitterUntilMillis.coerceAtLeast(0L),
+      sitterHiresToday = sitterHiresToday.toInt().coerceAtLeast(0),
+      sitterHireEpochDay = sitterHireEpochDay.toInt().coerceAtLeast(0),
     )
   }
 
@@ -104,6 +110,9 @@ data class PetProfile(
     "unlockedThemes" to unlockedThemes.ifEmpty { listOf("COTTAGE_DAY") }.take(10),
     "checkInStreak" to checkInStreak.coerceIn(0L, 10_000L),
     "lastCheckInEpochDay" to lastCheckInEpochDay.coerceIn(0L, 100_000L),
+    "sitterUntilMillis" to sitterUntilMillis.coerceAtLeast(0L),
+    "sitterHiresToday" to sitterHiresToday.coerceIn(0L, 100L),
+    "sitterHireEpochDay" to sitterHireEpochDay.coerceIn(0L, 100_000L),
     "createdAt" to FieldValue.serverTimestamp(),
     "updatedAt" to FieldValue.serverTimestamp(),
   )

@@ -1,13 +1,32 @@
 package com.example
 
+import com.aistudio.pocketpal.shared.AccessoryCatalog
+import com.aistudio.pocketpal.shared.AdClaimQuotaEngine
+import com.aistudio.pocketpal.shared.AlbumEngine
+import com.aistudio.pocketpal.shared.AlbumState
+import com.aistudio.pocketpal.shared.DailyCheckInEngine
+import com.aistudio.pocketpal.shared.EconomyConfig
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodCatalog
+import com.aistudio.pocketpal.shared.FoodCategory
+import com.aistudio.pocketpal.shared.GoalMetric
+import com.aistudio.pocketpal.shared.GoalsEngine
+import com.aistudio.pocketpal.shared.GoalsState
+import com.aistudio.pocketpal.shared.MiniGameEngine
+import com.aistudio.pocketpal.shared.MiniGameQuota
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetRequest
+import com.aistudio.pocketpal.shared.PetRequestEngine
+import com.aistudio.pocketpal.shared.PetRequestKind
+import com.aistudio.pocketpal.shared.PetSitterEngine
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.PixelSpriteAtlas
+import com.aistudio.pocketpal.shared.RoomThemeCatalog
+import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.TamagotchiSelection
+import com.example.notifications.PetNotificationPolicy
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,10 +50,18 @@ class ExampleUnitTest {
       assertEquals("Care action ${action.name} must grant 0 coins", 0, outcome.coinsGained)
       assertEquals(40, outcome.updated.coins)
     }
-    val food = FoodCatalog.findById("chicken")!!
-    val feedOutcome = StatDecayEngine.applyFoodItem(start, food, 1_001_000L)
-    assertEquals(0, feedOutcome.coinsGained)
-    assertEquals(40, feedOutcome.updated.coins)
+    val chicken = FoodCatalog.findById("chicken")!!
+    assertEquals(3, chicken.priceCoins)
+    val feedOutcome = StatDecayEngine.applyFoodItem(start, chicken, 1_001_000L)
+    assertEquals(-3, feedOutcome.coinsGained)
+    assertEquals(37, feedOutcome.updated.coins)
+
+    val freeCracker = FoodCatalog.findById("plain_cracker")!!
+    assertEquals(0, freeCracker.priceCoins)
+    val freeOutcome = StatDecayEngine.applyFoodItem(start.copy(coins = 0), freeCracker, 1_001_000L)
+    assertEquals(0, freeOutcome.coinsGained)
+    assertEquals(0, freeOutcome.updated.coins)
+    assertTrue("Free basic snack must still feed the pet at 0 coins", freeOutcome.updated.hunger > start.hunger)
   }
 
   @Test
@@ -97,13 +124,11 @@ class ExampleUnitTest {
     assertTrue(PetSpecies.entries.contains(PetSpecies.FROG))
     assertEquals(3, PetSnapshot.MAX_PET_SLOTS)
     assertEquals(listOf("primary", "slot_2", "slot_3"), PetSnapshot.PET_SLOT_IDS)
-    val accessoryIds = listOf(
-      "sprout_clip", "tiny_beret", "golden_crown",
-      "star_glasses", "cozy_scarf", "retro_headphones",
-    )
+    val accessoryIds = AccessoryCatalog.items.map { it.id }
+    assertEquals(10, accessoryIds.size)
     for (id in accessoryIds) {
       val overlay = PixelSpriteAtlas.accessoryOverlay(id)
-      assertNotNull(overlay)
+      assertNotNull("Missing accessory overlay for $id", overlay)
       assertEquals(24, overlay!!.size)
       overlay.forEach { assertEquals(24, it.length) }
     }
@@ -184,27 +209,183 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun poopSpawnsThreeToFiveTimesPerDayAndCausesSicknessAfterTwentyMinutes() {
+  fun poopSpawnsThreeToFiveTimesPerDayAndCausesSicknessAfterNinetyMinutes() {
+    assertEquals(90L * 60_000L, PetSnapshot.POOP_SICK_DELAY_MILLIS)
     val start = 10_000_000_000L
-    val pet = PetSnapshot(
+    val petWithPoop = PetSnapshot(
       stage = EvolutionStage.BABY,
       hunger = 80,
-      poopPresent = false,
+      poopPresent = true,
+      poopCreatedAtMillis = start,
       lastPoopAtMillis = start,
       createdAtMillis = start,
       updatedAtMillis = start,
     )
-    val afterEightHours = StatDecayEngine.applyElapsedDecay(pet, start + 8 * 3_600_000L)
-    assertTrue("Poop should spawn within 8 hours", afterEightHours.poopPresent)
-    assertTrue("Poop left >20 minutes should make pet sick", afterEightHours.sick)
+    // After 89 minutes while active -> NOT sick yet
+    val atEightyNine = StatDecayEngine.applyElapsedDecay(petWithPoop, start + 89L * 60_000L)
+    assertFalse("Poop < 90 minutes must not make pet sick", atEightyNine.sick)
 
-    val cleaned = StatDecayEngine.applyCareAction(afterEightHours, PetCareAction.CLEAN, start + 8 * 3_600_000L + 1000L).updated
+    // After 91 minutes while active -> sick
+    val atNinetyOne = StatDecayEngine.applyElapsedDecay(petWithPoop, start + 91L * 60_000L)
+    assertTrue("Poop > 90 minutes while active should make pet sick", atNinetyOne.sick)
+
+    // Overnight absence: user closes app right as poop spawns, sleeps 8 hours -> NOT sick from absence alone
+    val afterOvernight = StatDecayEngine.applyElapsedDecay(
+      snapshot = petWithPoop,
+      nowMillis = start + 8 * 3_600_000L,
+      lastActiveAtMillis = start,
+    )
+    assertFalse("Pet must not become sick purely from being away overnight", afterOvernight.sick)
+
+    // User left poop sitting 20m while in app, then closed app overnight -> sick (20m + 90m > 90m)
+    val ignoredThenAway = StatDecayEngine.applyElapsedDecay(
+      snapshot = petWithPoop,
+      nowMillis = start + 8 * 3_600_000L,
+      lastActiveAtMillis = start + 20L * 60_000L,
+    )
+    assertTrue("20m in-use exposure + 90m capped absence should trigger sickness", ignoredThenAway.sick)
+
+    // Poop spawning from scratch over 8 hours
+    val cleanPet = petWithPoop.copy(poopPresent = false, poopCreatedAtMillis = 0L)
+    val spawned = StatDecayEngine.applyElapsedDecay(cleanPet, start + 8 * 3_600_000L)
+    assertTrue("Poop should spawn within 8 hours", spawned.poopPresent)
+
+    val cleaned = StatDecayEngine.applyCareAction(atNinetyOne, PetCareAction.CLEAN, start + 92L * 60_000L).updated
     assertFalse(cleaned.poopPresent)
     assertTrue("Cleaning poop alone does not cure existing sickness", cleaned.sick)
 
-    val healed = StatDecayEngine.applyCareAction(cleaned, PetCareAction.HEALTH, start + 8 * 3_600_000L + 2000L).updated
+    val healed = StatDecayEngine.applyCareAction(cleaned, PetCareAction.HEALTH, start + 93L * 60_000L).updated
     assertFalse(healed.sick)
     assertEquals(100, healed.health)
+  }
+
+  @Test
+  fun tenTwentyMinuteIntervalsMatchSingleTwoHundredMinuteDecay() {
+    val start = 20_000_000_000L
+    val initial = PetSnapshot(
+      stage = EvolutionStage.BABY,
+      hunger = 100,
+      hygiene = 100,
+      happiness = 100,
+      energy = 100,
+      lastPoopAtMillis = start + 24L * 3_600_000L,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+
+    var stepped = initial
+    val stepMs = 20L * 60_000L
+    for (i in 1..10) {
+      stepped = StatDecayEngine.applyElapsedDecay(stepped, start + i * stepMs)
+    }
+
+    val single = StatDecayEngine.applyElapsedDecay(initial, start + 200L * 60_000L)
+
+    assertEquals("Hunger drop must match across 10x20m vs 1x200m", single.hunger, stepped.hunger)
+    assertEquals("Hygiene drop must match across 10x20m vs 1x200m", single.hygiene, stepped.hygiene)
+    assertEquals("Happiness drop must match across 10x20m vs 1x200m", single.happiness, stepped.happiness)
+    assertEquals("Energy drop must match across 10x20m vs 1x200m", single.energy, stepped.energy)
+
+    // Verify 24h effective cap still clamps decay
+    val afterTwoDays = StatDecayEngine.applyElapsedDecay(initial, start + 48L * 3_600_000L)
+    val afterOneDay = StatDecayEngine.applyElapsedDecay(initial, start + 24L * 3_600_000L)
+    assertEquals(afterOneDay.hygiene, afterTwoDays.hygiene)
+    assertEquals(afterOneDay.happiness, afterTwoDays.happiness)
+  }
+
+  @Test
+  fun dailyCheckInEscalatesOverSevenDaysAndResetsWhenDayMissed() {
+    val day1 = DailyCheckInEngine.evaluate(currentStreak = 0, lastCheckInEpochDay = 0, todayEpochDay = 100)!!
+    assertEquals(1, day1.dayInCycle)
+    assertEquals(1, day1.newStreak)
+    assertEquals(10, day1.coinsAwarded)
+    assertFalse(day1.wasReset)
+
+    // Claiming twice on the same day returns null
+    assertNull(DailyCheckInEngine.evaluate(currentStreak = 1, lastCheckInEpochDay = 100, todayEpochDay = 100))
+
+    val day2 = DailyCheckInEngine.evaluate(currentStreak = 1, lastCheckInEpochDay = 100, todayEpochDay = 101)!!
+    assertEquals(2, day2.dayInCycle)
+    assertEquals(15, day2.coinsAwarded)
+
+    val day7 = DailyCheckInEngine.evaluate(currentStreak = 6, lastCheckInEpochDay = 105, todayEpochDay = 106)!!
+    assertEquals(7, day7.dayInCycle)
+    assertEquals(60, day7.coinsAwarded)
+
+    // Day 8 wraps cycle back to day 1 reward while keeping streak incrementing
+    val day8 = DailyCheckInEngine.evaluate(currentStreak = 7, lastCheckInEpochDay = 106, todayEpochDay = 107)!!
+    assertEquals(1, day8.dayInCycle)
+    assertEquals(8, day8.newStreak)
+    assertEquals(10, day8.coinsAwarded)
+
+    // Missing a day resets streak back to 1
+    val reset = DailyCheckInEngine.evaluate(currentStreak = 5, lastCheckInEpochDay = 100, todayEpochDay = 102)!!
+    assertEquals(1, reset.newStreak)
+    assertEquals(1, reset.dayInCycle)
+    assertTrue(reset.wasReset)
+  }
+
+  @Test
+  fun miniGameQuotaCapsAtFivePaidPlaysPerHourWithCooldown() {
+    val now = 50_000_000_000L
+    val plays = listOf(
+      now - 50 * 60_000L,
+      now - 40 * 60_000L,
+      now - 30 * 60_000L,
+      now - 20 * 60_000L,
+      now - 10 * 60_000L,
+    )
+    val capped = MiniGameQuota.status(plays, now)
+    assertTrue(capped.isOnCooldown)
+    assertEquals(0, capped.remainingPaidPlays)
+    assertEquals(10 * 60_000L, capped.cooldownMillis)
+    assertEquals("10m", MiniGameQuota.formatCooldown(capped.cooldownMillis))
+
+    val afterOneExpires = MiniGameQuota.status(plays, now + 11 * 60_000L)
+    assertFalse(afterOneExpires.isOnCooldown)
+    assertEquals(1, afterOneExpires.remainingPaidPlays)
+  }
+
+  @Test
+  fun foodCatalogHasExactPricesAndFreeOptionsInBothCategories() {
+    assertEquals(3, FoodCatalog.findById("chicken")!!.priceCoins)
+    assertEquals(3, FoodCatalog.findById("rice_ball")!!.priceCoins)
+    assertEquals(6, FoodCatalog.findById("berry_tart")!!.priceCoins)
+    assertEquals(3, FoodCatalog.findById("warm_milk")!!.priceCoins)
+    assertEquals(5, FoodCatalog.findById("berry_juice")!!.priceCoins)
+    assertEquals(5, FoodCatalog.findById("herbal_tea")!!.priceCoins)
+    assertTrue(FoodCatalog.forCategory(FoodCategory.SNACKS).any { it.priceCoins == 0 })
+    assertTrue(FoodCatalog.forCategory(FoodCategory.DRINKS).any { it.priceCoins == 0 })
+
+    listOf("plain_cracker", "plain_water").forEach { id ->
+      val grid = PixelSpriteAtlas.foodOrPropGrid(id)
+      assertEquals(12, grid.size)
+      grid.forEach { assertEquals(12, it.length) }
+    }
+  }
+
+  @Test
+  fun notificationPolicyEnforcesQuietHoursAndDailyCap() {
+    assertTrue(PetNotificationPolicy.isQuietHours(22))
+    assertTrue(PetNotificationPolicy.isQuietHours(23))
+    assertTrue(PetNotificationPolicy.isQuietHours(0))
+    assertTrue(PetNotificationPolicy.isQuietHours(7))
+    assertFalse(PetNotificationPolicy.isQuietHours(8))
+    assertFalse(PetNotificationPolicy.isQuietHours(21))
+
+    assertTrue(PetNotificationPolicy.canSendToday(0))
+    assertTrue(PetNotificationPolicy.canSendToday(2))
+    assertFalse(PetNotificationPolicy.canSendToday(3))
+
+    val now = 10_000_000L
+    val readyEgg = PetSnapshot(name = "Pip", stage = EvolutionStage.EGG)
+    assertNotNull(PetNotificationPolicy.evaluateAlert(readyEgg, now - PetSnapshot.EGG_TOTAL_HATCH_MILLIS, now))
+
+    val hungryPet = PetSnapshot(name = "Pip", stage = EvolutionStage.BABY, hunger = 35)
+    assertNotNull(PetNotificationPolicy.evaluateAlert(hungryPet, 0L, now))
+
+    val happyPet = PetSnapshot(name = "Pip", stage = EvolutionStage.BABY, hunger = 80, poopPresent = false, sick = false)
+    assertNull(PetNotificationPolicy.evaluateAlert(happyPet, 0L, now))
   }
 
   @Test
@@ -244,9 +425,12 @@ class ExampleUnitTest {
     assertNull(satisfiedPet.needRefusalReason(TamagotchiSelection.PLAYING))
     assertNull(satisfiedPet.needRefusalReason(TamagotchiSelection.SHOP))
     assertNull(satisfiedPet.needRefusalReason(TamagotchiSelection.STATS))
+    assertNull(satisfiedPet.needRefusalReason(TamagotchiSelection.SITTER))
+    val egg = satisfiedPet.copy(stage = EvolutionStage.EGG)
+    assertNotNull(egg.needRefusalReason(TamagotchiSelection.SITTER))
     assertEquals(5, TamagotchiSelection.topSlots.size)
     assertEquals(5, TamagotchiSelection.bottomSlots.size)
-    assertNull(TamagotchiSelection.bottomSlots.last())
+    assertEquals(TamagotchiSelection.SITTER, TamagotchiSelection.bottomSlots.last())
   }
 
   @Test
@@ -324,5 +508,290 @@ class ExampleUnitTest {
     assertEquals(outline, PixelSpriteAtlas.applySickTint(outline, 'O'))
     val body = 0xFFF49D37L
     assertNotEquals("Body color should tint subtly when sick", body, PixelSpriteAtlas.applySickTint(body, 'B'))
+  }
+
+  @Test
+  fun petSitterCoversFirstThreeHoursOfEightHourAbsence() {
+    val start = 30_000_000_000L
+    val threeHours = 3L * 3_600_000L
+    val eightHours = 8L * 3_600_000L
+    val fiveHours = 5L * 3_600_000L
+
+    val baseline = PetSnapshot(
+      name = "Mochi",
+      stage = EvolutionStage.BABY,
+      coins = 80,
+      hunger = 100,
+      hygiene = 100,
+      happiness = 100,
+      energy = 100,
+      health = 100,
+      poopPresent = false,
+      lastPoopAtMillis = start,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+
+    // Hire sitter for 3 hours using coins (40c)
+    val hired = PetSitterEngine.hireSitter(
+      snapshot = baseline,
+      method = SitterHireMethod.COINS,
+      nowMillis = start,
+      todayEpochDay = 500,
+    ).getOrThrow()
+    assertEquals(40, hired.updated.coins)
+    assertEquals(-40, hired.coinsGained)
+    assertEquals(start + threeHours, hired.updated.sitterUntilMillis)
+    assertEquals(1, hired.updated.sitterHiresToday)
+    assertTrue(hired.updated.isSitterActive(start + 1_000L))
+    assertFalse(hired.updated.isSitterActive(start + threeHours))
+
+    // After 8h absence: exact 5h of decay across hunger/hygiene/happiness/energy
+    val withSitterAfter8h = StatDecayEngine.applyElapsedDecay(hired.updated, start + eightHours)
+    val plainFiveHours = StatDecayEngine.applyElapsedDecay(
+      baseline.copy(
+        updatedAtMillis = start + threeHours,
+        lastPoopAtMillis = start + threeHours,
+      ),
+      start + fiveHours + threeHours,
+    )
+    assertEquals("Hunger must match 5h uncovered decay", plainFiveHours.hunger, withSitterAfter8h.hunger)
+    assertEquals("Hygiene must match 5h uncovered decay", plainFiveHours.hygiene, withSitterAfter8h.hygiene)
+    assertEquals("Happiness must match 5h uncovered decay", plainFiveHours.happiness, withSitterAfter8h.happiness)
+    assertEquals("Energy must match 5h uncovered decay", plainFiveHours.energy, withSitterAfter8h.energy)
+
+    // Poop must NOT spawn or trigger poop sickness during covered 3h window
+    val nearPoopPet = hired.updated.copy(lastPoopAtMillis = start - 4L * 3_600_000L)
+    val endOfCovered = StatDecayEngine.applyElapsedDecay(nearPoopPet, start + threeHours)
+    assertFalse("No poop should spawn during sitter coverage", endOfCovered.poopPresent)
+    assertFalse("No poop sickness during sitter coverage", endOfCovered.sick)
+    assertEquals(start - 3_600_000L, endOfCovered.lastPoopAtMillis)
+
+    // Already-sick pet stays sick and health does NOT drop during covered 3h window
+    val sickCovered = hired.updated.copy(sick = true, health = 40)
+    val sickAfterCovered = StatDecayEngine.applyElapsedDecay(sickCovered, start + threeHours)
+    assertTrue("Already-sick pet must remain sick", sickAfterCovered.sick)
+    assertEquals("Health must not drop during covered 3h window", 40, sickAfterCovered.health)
+
+    // Over 8h, already-sick pet loses health only for the 5h uncovered window (floor(5 * 3) = 15)
+    val sickAfter8h = StatDecayEngine.applyElapsedDecay(sickCovered, start + eightHours)
+    assertTrue("Already-sick pet stays sick after sitter leaves", sickAfter8h.sick)
+    assertEquals(25, sickAfter8h.health)
+
+    // Sleeping pet still recovers energy while sitter is active
+    val sleepy = hired.updated.copy(sleeping = true, energy = 20)
+    val rested = StatDecayEngine.applyElapsedDecay(sleepy, start + 2L * 3_600_000L)
+    assertEquals(56, rested.energy)
+
+    // Fractional decay preserved cleanly across sitter window split
+    val splitFractional = StatDecayEngine.applyElapsedDecay(
+      hired.updated.copy(
+        sitterUntilMillis = start + 10L * 60_000L,
+        unconsumedHygieneMs = 20L * 60_000L,
+      ),
+      start + 30L * 60_000L,
+    )
+    // Hygiene rate = 2.5/hr (24m per 1 drop). 20m leftover + 20m uncovered = 40m -> 1 drop, 16m leftover
+    assertEquals(99, splitFractional.hygiene)
+    assertEquals(16L * 60_000L, splitFractional.unconsumedHygieneMs)
+  }
+
+  @Test
+  fun petSitterLimitsNotificationsAndSpriteAreValid() {
+    val start = 40_000_000_000L
+    val egg = PetSnapshot(name = "Pip", stage = EvolutionStage.EGG, coins = 100)
+    assertTrue(PetSitterEngine.hireSitter(egg, SitterHireMethod.AD, start, 500).isFailure)
+
+    val active = PetSnapshot(
+      name = "Pip",
+      stage = EvolutionStage.BABY,
+      coins = 100,
+      hunger = 10,
+      poopPresent = true,
+      sick = true,
+      sitterUntilMillis = start + PetSnapshot.SITTER_DURATION_MILLIS,
+      sitterHiresToday = 1,
+      sitterHireEpochDay = 500,
+    )
+    assertTrue("Cannot hire while sitter is active", PetSitterEngine.hireSitter(active, SitterHireMethod.AD, start + 1_000L, 500).isFailure)
+
+    val maxed = active.copy(sitterUntilMillis = 0L, sitterHiresToday = 3, sitterHireEpochDay = 500)
+    assertTrue("Daily cap of 3 hires enforced", PetSitterEngine.hireSitter(maxed, SitterHireMethod.AD, start, 500).isFailure)
+    assertTrue("Cap resets on next local calendar day", PetSitterEngine.hireSitter(maxed, SitterHireMethod.AD, start, 501).isSuccess)
+
+    // Notifications suppressed while sitter active
+    assertNull(PetNotificationPolicy.evaluateAlert(active, 0L, start + 1_000L))
+    // Ending-soon reminder scheduled 15 minutes before expiry
+    assertEquals(
+      PetSnapshot.SITTER_DURATION_MILLIS - PetSnapshot.SITTER_REMINDER_BEFORE_EXPIRY_MILLIS,
+      PetNotificationPolicy.sitterEndingSoonDelayMillis(active.sitterUntilMillis, start),
+    )
+    assertNull(PetNotificationPolicy.sitterEndingSoonDelayMillis(active.sitterUntilMillis, active.sitterUntilMillis - 5 * 60_000L))
+
+    // Pixel sitter sprite grid is strictly 12x12
+    val sitterGrid = PixelSpriteAtlas.foodOrPropGrid("pet_sitter")
+    assertEquals(12, sitterGrid.size)
+    sitterGrid.forEach { assertEquals(12, it.length) }
+  }
+
+  @Test
+  fun dailyAdCoinClaimCapBlocksFourthClaimAndResetsNextDay() {
+    assertEquals(3, EconomyConfig.AD_COIN_DAILY_LIMIT)
+    val day = 1_200
+
+    val initial = AdClaimQuotaEngine.status(claimsUsed = 0, storedEpochDay = day, todayEpochDay = day)
+    assertEquals(3, initial.remainingClaimsToday)
+    assertTrue(initial.canClaimToday)
+
+    val claim1 = AdClaimQuotaEngine.recordClaim(0, day, day)!!
+    assertEquals(1, claim1.claimsUsedToday)
+    assertEquals(2, claim1.remainingClaimsToday)
+
+    val claim2 = AdClaimQuotaEngine.recordClaim(claim1.claimsUsedToday, claim1.epochDay, day)!!
+    val claim3 = AdClaimQuotaEngine.recordClaim(claim2.claimsUsedToday, claim2.epochDay, day)!!
+    assertEquals(3, claim3.claimsUsedToday)
+    assertEquals(0, claim3.remainingClaimsToday)
+    assertFalse(claim3.canClaimToday)
+
+    // 4th claim on the same day must be rejected
+    assertNull(AdClaimQuotaEngine.recordClaim(claim3.claimsUsedToday, claim3.epochDay, day))
+
+    // Next local calendar day resets cleanly
+    val nextDay = AdClaimQuotaEngine.status(claim3.claimsUsedToday, claim3.epochDay, day + 1)
+    assertEquals(0, nextDay.claimsUsedToday)
+    assertEquals(3, nextDay.remainingClaimsToday)
+    assertTrue(AdClaimQuotaEngine.recordClaim(claim3.claimsUsedToday, claim3.epochDay, day + 1) != null)
+  }
+
+  @Test
+  fun goalsGenerateProgressClaimAndResetByDayAndWeek() {
+    val monday = 20_000
+    val fresh = GoalsEngine.refreshIfNeeded(GoalsState(), todayEpochDay = monday)
+    assertEquals(3, fresh.dailyGoals.size)
+    assertNotNull(fresh.weeklyGoal)
+    fresh.dailyGoals.forEach { g ->
+      assertTrue("Daily reward ${g.rewardCoins} must be in 15..30", g.rewardCoins in 15..30)
+    }
+    assertEquals(100, fresh.weeklyGoal!!.rewardCoins)
+
+    // Progress a matching metric to completion and claim once
+    val firstDaily = fresh.dailyGoals.first()
+    val progressed = when (firstDaily.metric) {
+      GoalMetric.MINIGAME_ENGINE_SCORE -> GoalsEngine.recordEvent(
+        fresh,
+        monday,
+        firstDaily.metric,
+        amount = firstDaily.target,
+        engineName = firstDaily.engineName,
+        isHighScore = true,
+      )
+      else -> GoalsEngine.recordEvent(
+        fresh,
+        monday,
+        firstDaily.metric,
+        amount = firstDaily.target,
+      )
+    }
+    val readyGoal = progressed.dailyGoals.first { it.id == firstDaily.id }
+    assertTrue(readyGoal.canClaim)
+
+    val (afterClaim, claimed) = GoalsEngine.claimGoal(progressed, monday, firstDaily.id)
+    assertNotNull(claimed)
+    assertEquals(firstDaily.rewardCoins, claimed!!.rewardCoins)
+    assertTrue(afterClaim.dailyGoals.first { it.id == firstDaily.id }.claimed)
+
+    // Cannot claim twice
+    val (_, secondAttempt) = GoalsEngine.claimGoal(afterClaim, monday, firstDaily.id)
+    assertNull(secondAttempt)
+
+    // Next day resets daily goals while keeping the same weekly goal when within the same week
+    val nextDay = monday + 1
+    val afterNextDay = GoalsEngine.refreshIfNeeded(afterClaim, nextDay)
+    assertNotEquals(afterClaim.dailyGoals.map { it.id }, afterNextDay.dailyGoals.map { it.id })
+    if (GoalsEngine.localEpochWeek(nextDay) == GoalsEngine.localEpochWeek(monday)) {
+      assertEquals(afterClaim.weeklyGoal?.id, afterNextDay.weeklyGoal?.id)
+    }
+
+    // Seven days later resets the weekly goal as well
+    val nextWeek = GoalsEngine.refreshIfNeeded(afterClaim, monday + 7)
+    assertNotEquals(afterClaim.weeklyGoal?.id, nextWeek.weeklyGoal?.id)
+  }
+
+  @Test
+  fun petRequestIntervalsExpiryAndMatchingWork() {
+    for (seed in 1L..20L) {
+      val interval = PetRequestEngine.nextIntervalMillis(seed)
+      assertTrue("Interval $interval must be >= 2h", interval >= EconomyConfig.REQUEST_MIN_INTERVAL_MILLIS)
+      assertTrue("Interval $interval must be <= 4h", interval <= EconomyConfig.REQUEST_MAX_INTERVAL_MILLIS)
+    }
+
+    val now = 100_000_000L
+    val foodReq = PetRequest(
+      id = "r1",
+      kind = PetRequestKind.FOOD,
+      foodId = "chicken",
+      createdAtMillis = now,
+      expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS,
+    )
+    assertTrue(foodReq.isActive(now + 1_000L))
+    assertFalse(foodReq.isActive(now + EconomyConfig.REQUEST_DURATION_MILLIS))
+    assertTrue(PetRequestEngine.matchesFood(foodReq, FoodCatalog.findById("chicken")!!, now + 10_000L))
+    assertFalse(PetRequestEngine.matchesFood(foodReq, FoodCatalog.findById("warm_milk")!!, now + 10_000L))
+    assertFalse(PetRequestEngine.matchesFood(foodReq, FoodCatalog.findById("chicken")!!, now + EconomyConfig.REQUEST_DURATION_MILLIS))
+
+    val playReq = PetRequest("r2", PetRequestKind.PLAY, createdAtMillis = now, expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS)
+    assertTrue(PetRequestEngine.matchesMiniGameFinish(playReq, now + 5_000L))
+    assertTrue(PetRequestEngine.matchesCareAction(playReq, PetCareAction.PLAY, now + 5_000L))
+
+    val studyReq = PetRequest("r3", PetRequestKind.EDUCATION, createdAtMillis = now, expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS)
+    assertTrue(PetRequestEngine.matchesCareAction(studyReq, PetCareAction.EDUCATION, now + 5_000L))
+    assertFalse(PetRequestEngine.matchesCareAction(studyReq, PetCareAction.MUSIC, now + 5_000L))
+  }
+
+  @Test
+  fun albumRecordsStagesRetiresAdultPetsAndListsNewShopItems() {
+    val empty = AlbumState()
+    assertFalse(empty.hasEverOwned(PetSpecies.FOX))
+
+    val teenRecorded = AlbumEngine.recordStage(empty, PetSpecies.FOX, EvolutionStage.TEEN)
+    assertTrue(teenRecorded.hasEverOwned(PetSpecies.FOX))
+    assertTrue(teenRecorded.hasReachedStage(PetSpecies.FOX, EvolutionStage.BABY))
+    assertTrue(teenRecorded.hasReachedStage(PetSpecies.FOX, EvolutionStage.TEEN))
+    assertFalse(teenRecorded.hasReachedStage(PetSpecies.FOX, EvolutionStage.ADULT))
+
+    val retired = AlbumEngine.retireAdultPet(
+      state = teenRecorded,
+      name = "Maple",
+      species = PetSpecies.FOX,
+      palette = PetSpecies.FOX.defaultPalette,
+      equippedAccessoryId = "wizard_hat",
+      keepAccessory = true,
+      nowMillis = 123_456L,
+    )
+    assertTrue(retired.hasReachedStage(PetSpecies.FOX, EvolutionStage.ADULT))
+    assertEquals(1, retired.retiredPets.size)
+    assertEquals("Maple", retired.retiredPets.first().name)
+    assertEquals("wizard_hat", retired.retiredPets.first().keptAccessoryId)
+    assertTrue("wizard_hat" in retired.unlockedAccessories)
+
+    val retiredNoKeep = AlbumEngine.retireAdultPet(
+      state = empty,
+      name = "Fern",
+      species = PetSpecies.FROG,
+      palette = PetSpecies.FROG.defaultPalette,
+      equippedAccessoryId = "royal_cape",
+      keepAccessory = false,
+      nowMillis = 234_567L,
+    )
+    assertEquals("", retiredNoKeep.retiredPets.first().keptAccessoryId)
+    assertFalse("royal_cape" in retiredNoKeep.unlockedAccessories)
+
+    // Verify new shop items match EconomyConfig prices
+    assertEquals(300, AccessoryCatalog.findById("flower_bow")!!.priceCoins)
+    assertEquals(450, AccessoryCatalog.findById("wizard_hat")!!.priceCoins)
+    assertEquals(600, AccessoryCatalog.findById("angel_halo")!!.priceCoins)
+    assertEquals(800, AccessoryCatalog.findById("royal_cape")!!.priceCoins)
+    assertEquals(400, RoomThemeCatalog.findById("LANTERN_GARDEN").priceCoins)
+    assertEquals(650, RoomThemeCatalog.findById("CLOUD_SANCTUARY").priceCoins)
   }
 }

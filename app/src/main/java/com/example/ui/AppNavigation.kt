@@ -1,5 +1,9 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
@@ -29,7 +34,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.aistudio.pocketpal.shared.AdClaimQuotaEngine
+import com.aistudio.pocketpal.shared.DailyCheckInEngine
 import com.aistudio.pocketpal.shared.EvolutionStage
+import com.aistudio.pocketpal.shared.MiniGameQuota
+import com.aistudio.pocketpal.shared.PetRequestEngine
+import com.aistudio.pocketpal.shared.PetSnapshot
+import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.example.R
 import com.example.ads.CozyAdBanner
 import com.example.auth.authStateFlow
@@ -37,16 +48,22 @@ import com.example.auth.signOut
 import com.example.data.LocalPetGateway
 import com.example.data.PetLocalCache
 import com.example.data.PetRepository
+import com.example.data.PetRequestSlotState
+import com.example.notifications.PetNotificationScheduler
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.TimeZone
 
 const val ROUTE_HABITAT = "habitat"
 const val ROUTE_SHOP = "shop"
+const val ROUTE_GOALS = "goals"
+const val ROUTE_ALBUM = "album"
 
 @Composable
 fun AppNavigation(auth: FirebaseAuth? = null) {
@@ -138,6 +155,7 @@ private fun MainShell(
   )
 
   val petsState by petViewModel.petsState.collectAsStateWithLifecycle()
+  val economyState by petViewModel.economyState.collectAsStateWithLifecycle()
   val selectedSlotId by petViewModel.selectedSlotId.collectAsStateWithLifecycle()
   val adoptingSlotId by petViewModel.adoptingSlotId.collectAsStateWithLifecycle()
   val isBusy by petViewModel.isBusy.collectAsStateWithLifecycle()
@@ -145,7 +163,20 @@ private fun MainShell(
   val floatingPopup by petViewModel.floatingPopup.collectAsStateWithLifecycle()
   val actionBounce by petViewModel.actionBounce.collectAsStateWithLifecycle()
   val evolvedTo by petViewModel.evolvedTo.collectAsStateWithLifecycle()
+  val dailyCheckInReward by petViewModel.dailyCheckInReward.collectAsStateWithLifecycle()
   val hasResetPin by petViewModel.hasResetPinState.collectAsStateWithLifecycle()
+
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      petViewModel.showMessage("Care alerts enabled!")
+    } else {
+      scope.launch {
+        PetLocalCache(context.applicationContext).setNotificationsEnabled(false)
+      }
+    }
+  }
 
   LaunchedEffect(feedback) {
     val msg = feedback
@@ -183,6 +214,56 @@ private fun MainShell(
   val eggStartMillisMap by localCache.eggStartMillisMapFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
   val timeOffsetMillis by localCache.timeOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
   val bakedOffsetMillis by localCache.bakedOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
+  val notificationsEnabled by localCache.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+  val miniGamePlaysMap by localCache.miniGamePlayTimestampsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+  val petRequestsMap by localCache.petRequestsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+
+  // Track last stage of active pet so POST_NOTIFICATIONS is requested contextually after the first hatch.
+  var sawEggForSlot by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(activePet?.docId, activePet?.stage) {
+    val pet = activePet ?: return@LaunchedEffect
+    val slot = PetLocalCache.normalizeSlotId(pet.docId)
+    if (pet.stage == EvolutionStage.EGG.name) {
+      sawEggForSlot = slot
+    } else if (sawEggForSlot == slot && pet.stage == EvolutionStage.BABY.name) {
+      sawEggForSlot = null
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !localCache.wasNotificationsPrompted() &&
+        !PetNotificationScheduler.hasPermission(context)
+      ) {
+        localCache.markNotificationsPrompted()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      }
+    }
+  }
+
+  val virtualNowForEconomy = System.currentTimeMillis() + timeOffsetMillis
+  val todayEpochDay = remember(virtualNowForEconomy) {
+    val tzOffset = TimeZone.getDefault().getOffset(virtualNowForEconomy).toLong()
+    DailyCheckInEngine.localEpochDay(virtualNowForEconomy, tzOffset)
+  }
+  val adClaimsRemaining = remember(economyState.adClaimsToday, economyState.adClaimEpochDay, todayEpochDay) {
+    AdClaimQuotaEngine.status(
+      claimsUsed = economyState.adClaimsToday,
+      storedEpochDay = economyState.adClaimEpochDay,
+      todayEpochDay = todayEpochDay,
+    ).remainingClaimsToday
+  }
+
+  LaunchedEffect(pets, todayEpochDay) {
+    if (pets.isNotEmpty()) {
+      petViewModel.ensureEconomyFresh(pets)
+    }
+  }
+
+  // Trigger daily login check-in reward once per local day when a pet is loaded.
+  LaunchedEffect(activePet?.docId, activePet?.lastCheckInEpochDay, timeOffsetMillis) {
+    val pet = activePet ?: return@LaunchedEffect
+    val virtualNow = System.currentTimeMillis() + timeOffsetMillis
+    val tzOffset = TimeZone.getDefault().getOffset(virtualNow).toLong()
+    val epochDay = DailyCheckInEngine.localEpochDay(virtualNow, tzOffset)
+    petViewModel.checkDailyLoginReward(pet, epochDay)
+  }
 
   LaunchedEffect(pets, eggStartMillisMap) {
     for (p in pets) {
@@ -196,6 +277,142 @@ private fun MainShell(
   val activeEggStartMillis = activePet?.let {
     eggStartMillisMap[PetLocalCache.normalizeSlotId(it.docId)] ?: 0L
   } ?: 0L
+
+  val activeSlotNormalized = activePet?.let { PetLocalCache.normalizeSlotId(it.docId) }
+    ?: PetSnapshot.PET_SLOT_IDS.first()
+  val activeQuotaStatus = remember(miniGamePlaysMap, activeSlotNormalized, timeOffsetMillis) {
+    MiniGameQuota.status(
+      timestamps = miniGamePlaysMap[activeSlotNormalized].orEmpty(),
+      nowMillis = System.currentTimeMillis() + timeOffsetMillis,
+    )
+  }
+
+  val activeRequestSlot = petRequestsMap[activeSlotNormalized]
+  val activePetRequest = activeRequestSlot?.activeRequest?.takeIf {
+    it.isActive(System.currentTimeMillis() + timeOffsetMillis)
+  }
+
+  // Schedule and expire per-pet thought-bubble requests every 2-4 hours of virtual time.
+  LaunchedEffect(activeSlotNormalized, activePet?.stage, activePet?.sleeping, timeOffsetMillis) {
+    val pet = activePet ?: return@LaunchedEffect
+    if (pet.stage == EvolutionStage.EGG.name || pet.sleeping) return@LaunchedEffect
+    while (true) {
+      val virtualNow = System.currentTimeMillis() + timeOffsetMillis
+      val slotState = localCache.readPetRequestSlot(activeSlotNormalized)
+      val currentReq = slotState.activeRequest
+      when {
+        currentReq != null && currentReq.isActive(virtualNow) -> {
+          // Wait quietly until the active request expires or is fulfilled.
+          delay(15_000L)
+        }
+        currentReq != null && virtualNow >= currentReq.expiresAtMillis -> {
+          // Expired with no penalty; schedule the next request in 2-4h virtual time.
+          val nextAt = virtualNow + PetRequestEngine.nextIntervalMillis(virtualNow + activeSlotNormalized.hashCode())
+          localCache.savePetRequestSlot(
+            activeSlotNormalized,
+            PetRequestSlotState(activeRequest = null, nextRequestAtMillis = nextAt),
+          )
+          delay(30_000L)
+        }
+        slotState.nextRequestAtMillis <= 0L -> {
+          val nextAt = virtualNow + PetRequestEngine.nextIntervalMillis(virtualNow + activeSlotNormalized.hashCode())
+          localCache.savePetRequestSlot(
+            activeSlotNormalized,
+            PetRequestSlotState(activeRequest = null, nextRequestAtMillis = nextAt),
+          )
+          delay(30_000L)
+        }
+        virtualNow >= slotState.nextRequestAtMillis -> {
+          val spawned = PetRequestEngine.spawnRequest(nowMillis = virtualNow, seed = virtualNow + activeSlotNormalized.hashCode())
+          val nextAfter = spawned.expiresAtMillis + PetRequestEngine.nextIntervalMillis(virtualNow + 997L)
+          localCache.savePetRequestSlot(
+            activeSlotNormalized,
+            PetRequestSlotState(activeRequest = spawned, nextRequestAtMillis = nextAfter),
+          )
+          delay(15_000L)
+        }
+        else -> {
+          delay(30_000L)
+        }
+      }
+    }
+  }
+
+  val onTriggerTestRequest: () -> Unit = {
+    val pet = activePet
+    if (pet != null && pet.stage != EvolutionStage.EGG.name && !pet.sleeping) {
+      scope.launch {
+        val virtualNow = localCache.currentVirtualTimeMillis()
+        val spawned = PetRequestEngine.spawnRequest(nowMillis = virtualNow, seed = virtualNow + System.nanoTime())
+        val nextAfter = spawned.expiresAtMillis + PetRequestEngine.nextIntervalMillis(virtualNow + 31L)
+        localCache.savePetRequestSlot(
+          activeSlotNormalized,
+          PetRequestSlotState(activeRequest = spawned, nextRequestAtMillis = nextAfter),
+        )
+        petViewModel.showMessage("Request spawned: ${spawned.shortPrompt()}")
+      }
+    }
+  }
+
+  // One-time LCD popup when reopening the app after a pet sitter has expired.
+  var sitterExpiredNotice by remember { mutableStateOf<Pair<String, Pair<String, Long>>?>(null) }
+  LaunchedEffect(activePet?.docId, activePet?.sitterUntilMillis, timeOffsetMillis) {
+    val pet = activePet ?: return@LaunchedEffect
+    val virtualNow = System.currentTimeMillis() + timeOffsetMillis
+    val until = pet.sitterUntilMillis
+    val slot = PetLocalCache.normalizeSlotId(pet.docId)
+    if (until in 1L..virtualNow) {
+      val seen = localCache.readLastSeenExpiredSitterMillis(slot)
+      if (until > seen) {
+        sitterExpiredNotice = pet.name to (slot to until)
+      }
+    } else if (sitterExpiredNotice?.second?.first == slot) {
+      sitterExpiredNotice = null
+    }
+  }
+  val onDismissSitterExpired: () -> Unit = {
+    val pending = sitterExpiredNotice
+    sitterExpiredNotice = null
+    if (pending != null) {
+      val (slot, until) = pending.second
+      scope.launch {
+        localCache.markExpiredSitterSeen(slot, until)
+      }
+    }
+  }
+  val onHireSitter: (SitterHireMethod) -> Unit = { method ->
+    petViewModel.hireSitter(method) { outcome ->
+      if (notificationsEnabled) {
+        scope.launch {
+          PetNotificationScheduler.scheduleSitterEndingSoon(
+            context = context.applicationContext,
+            petName = outcome.updated.name,
+            sitterUntilMillis = outcome.updated.sitterUntilMillis,
+            virtualNowMillis = localCache.currentVirtualTimeMillis(),
+          )
+        }
+      }
+    }
+  }
+
+  val onToggleNotifications: () -> Unit = {
+    scope.launch {
+      val next = !notificationsEnabled
+      if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !PetNotificationScheduler.hasPermission(context)
+      ) {
+        localCache.setNotificationsEnabled(true)
+        localCache.markNotificationsPrompted()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      } else {
+        localCache.setNotificationsEnabled(next)
+        if (!next) {
+          PetNotificationScheduler.cancelAllOnAppOpen(context.applicationContext)
+        }
+        petViewModel.showMessage(if (next) "Care alerts turned ON" else "Care alerts turned OFF")
+      }
+    }
+  }
 
   Scaffold(
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -227,6 +444,13 @@ private fun MainShell(
               actionBounce = actionBounce,
               floatingPopup = floatingPopup,
               evolvedTo = evolvedTo,
+              dailyCheckInReward = dailyCheckInReward,
+              sitterExpiredPetName = sitterExpiredNotice?.first,
+              miniGameQuotaStatus = activeQuotaStatus,
+              economy = economyState,
+              adClaimsRemaining = adClaimsRemaining,
+              activePetRequest = activePetRequest,
+              notificationsEnabled = notificationsEnabled,
               eggStartMillis = activeEggStartMillis,
               timeOffsetMillis = timeOffsetMillis,
               bakedOffsetMillis = bakedOffsetMillis,
@@ -235,6 +459,11 @@ private fun MainShell(
               onSelectPetSlot = petViewModel::selectPetSlot,
               onStartAdoptSlot = petViewModel::startAdoptingInSlot,
               onCancelAdopt = petViewModel::cancelAdoption,
+              onToggleNotifications = onToggleNotifications,
+              onDismissDailyCheckIn = petViewModel::dismissDailyCheckIn,
+              onDismissSitterExpired = onDismissSitterExpired,
+              onHireSitter = onHireSitter,
+              onShowMessage = petViewModel::showMessage,
               onAdvanceTime = { deltaMillis ->
                 scope.launch { localCache.advanceTimeOffset(deltaMillis) }
               },
@@ -242,16 +471,33 @@ private fun MainShell(
                 scope.launch { localCache.resetTimeOffset() }
               },
               onSetSickForTesting = petViewModel::setPetSickForTesting,
+              onTriggerTestRequest = onTriggerTestRequest,
               onSaveResetPin = petViewModel::saveResetPin,
               onResetPetWithPin = petViewModel::resetPetWithPin,
               onHatchPet = petViewModel::hatchPet,
               onCompleteEggHatch = petViewModel::completeEggHatch,
-              onCareAction = petViewModel::performCare,
-              onFeedFood = petViewModel::feedPet,
-              onMiniGameReward = { gameName, coins ->
-                petViewModel.recordMiniGameReward(gameName, coins)
+              onCareAction = { action ->
+                petViewModel.performCare(action, activePetRequest)
+              },
+              onFeedFood = { food ->
+                petViewModel.feedPet(food, activePetRequest)
+              },
+              onMiniGameReward = { gameName, coins, engine, score, doubledWithAd ->
+                petViewModel.recordMiniGameReward(
+                  gameName = gameName,
+                  coinsEarned = coins,
+                  engine = engine,
+                  score = score,
+                  doubledWithAd = doubledWithAd,
+                  activeRequest = activePetRequest,
+                )
               },
               onOpenShop = { onNavigate(ROUTE_SHOP) },
+              onOpenGoals = { onNavigate(ROUTE_GOALS) },
+              onOpenAlbum = { onNavigate(ROUTE_ALBUM) },
+              onRetirePet = { pet, keepAccessory, onDone ->
+                petViewModel.retirePetToAlbum(pet, keepAccessory, onDone)
+              },
               onRenamePet = petViewModel::renamePet,
               onDismissEvolution = petViewModel::dismissEvolutionDialog,
               onSignOut = onSignOut,
@@ -260,12 +506,30 @@ private fun MainShell(
           composable(ROUTE_SHOP) {
             ShopScreen(
               pet = activePet,
+              economy = economyState,
+              adClaimsRemaining = adClaimsRemaining,
               isBusy = isBusy,
               onBuyOrEquipAccessory = petViewModel::buyOrEquipAccessory,
               onBuyOrEquipTheme = petViewModel::buyOrEquipTheme,
               onRewardedAdEarned = petViewModel::grantRewardedAdBonus,
+              onOpenGoals = { onNavigate(ROUTE_GOALS) },
+              onOpenAlbum = { onNavigate(ROUTE_ALBUM) },
               onShowMessage = petViewModel::showMessage,
               onBack = onNavigateBackToHabitat,
+            )
+          }
+          composable(ROUTE_GOALS) {
+            GoalsScreen(
+              pet = activePet,
+              goals = economyState.goals,
+              onClaimGoal = petViewModel::claimGoal,
+              onBack = { navController.popBackStack() },
+            )
+          }
+          composable(ROUTE_ALBUM) {
+            AlbumScreen(
+              album = economyState.album,
+              onBack = { navController.popBackStack() },
             )
           }
         }

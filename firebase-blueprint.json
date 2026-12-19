@@ -15,7 +15,7 @@
         },
         "species": {
           "type": "string",
-          "enum": ["DOG", "CAT", "FISH", "MOUSE", "TURTLE", "BIRD", "RABBIT", "ALIEN"],
+          "enum": ["DOG", "CAT", "FISH", "MOUSE", "TURTLE", "BIRD", "RABBIT", "ALIEN", "HAMSTER", "FERRET", "HEDGEHOG", "DINOSAUR", "UNICORN", "PENGUIN", "FOX", "FROG"],
           "description": "Chosen creature species."
         },
         "speciesPalette": {
@@ -70,7 +70,7 @@
         },
         "unlockedThemes": {
           "type": "array",
-          "description": "List of unlocked habitat room theme IDs (up to 10)."
+          "description": "List of unlocked habitat room theme IDs (up to 20)."
         },
         "checkInStreak": {
           "type": "integer",
@@ -111,6 +111,18 @@
         "sick": {
           "type": "boolean",
           "description": "Whether the pet is currently sick and needs a Health injection."
+        },
+        "sitterUntilMillis": {
+          "type": "integer",
+          "description": "Epoch millis when the active pet sitter expires (0 when inactive)."
+        },
+        "sitterHiresToday": {
+          "type": "integer",
+          "description": "Number of pet sitter hires used on sitterHireEpochDay (max 3)."
+        },
+        "sitterHireEpochDay": {
+          "type": "integer",
+          "description": "Local epoch day for sitterHiresToday counter."
         },
         "createdAt": {
           "type": "string",
@@ -164,7 +176,7 @@
         },
         "actionType": {
           "type": "string",
-          "enum": ["HATCH", "FEED", "CLEAN", "PLAY", "EDUCATION", "MUSIC", "HEALTH", "SLEEP", "WAKE", "CHECK_IN", "MINI_GAME", "REWARD_AD", "SHOP_BUY", "EVOLVE"],
+          "enum": ["HATCH", "FEED", "CLEAN", "PLAY", "EDUCATION", "MUSIC", "HEALTH", "SLEEP", "WAKE", "CHECK_IN", "MINI_GAME", "REWARD_AD", "SHOP_BUY", "EVOLVE", "SITTER", "PET_REQUEST", "GOAL_CLAIM", "RETIRE"],
           "description": "Category of the logged activity."
         },
         "title": {
@@ -211,6 +223,31 @@
         }
       },
       "required": ["userId", "saltHex", "hashHex", "updatedAt"]
+    },
+    "EconomySettings": {
+      "title": "EconomySettings",
+      "description": "Account-wide rewarded ad claim cap, daily/weekly goals progress, album discovery stages, owned wardrobe items, and retired pets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "adClaimsToday": { "type": "integer", "description": "Total rewarded ad coin claims used on adClaimEpochDay (max 3)." },
+        "adClaimEpochDay": { "type": "integer", "description": "Local epoch day for adClaimsToday counter." },
+        "pendingBonusCoins": { "type": "integer", "description": "Carried-over retirement bonus coins if all pet slots were emptied." },
+        "goalsEpochDay": { "type": "integer", "description": "Local epoch day for daily goals." },
+        "goalsEpochWeek": { "type": "integer", "description": "Local epoch week for weekly goal." },
+        "dailyGoalsJson": { "type": "string", "description": "JSON array of the 3 daily goals and progress." },
+        "weeklyGoalJson": { "type": "string", "description": "JSON object of the weekly goal and progress." },
+        "albumStagesJson": { "type": "string", "description": "JSON map of species name to reached evolution stages." },
+        "albumAccessories": { "type": "array", "description": "Account-wide unlocked/kept accessory IDs." },
+        "albumThemes": { "type": "array", "description": "Account-wide unlocked room theme IDs." },
+        "retiredPetsJson": { "type": "string", "description": "JSON array of retired adult pets archived in the Album." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the last economy sync." }
+      },
+      "required": [
+        "userId", "adClaimsToday", "adClaimEpochDay", "pendingBonusCoins",
+        "goalsEpochDay", "goalsEpochWeek", "dailyGoalsJson", "weeklyGoalJson",
+        "albumStagesJson", "albumAccessories", "albumThemes", "retiredPetsJson", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -222,9 +259,13 @@
       "schema": { "$ref": "#/entities/ActivityLogEntry" },
       "description": "Stores recent pet care actions, mini-game wins, and evolution milestones."
     },
-    "/users/{userId}/settings/{settingId}": {
+    "/users/{userId}/settings/security": {
       "schema": { "$ref": "#/entities/SecuritySettings" },
       "description": "Stores the salted PIN hash under settingId 'security'."
+    },
+    "/users/{userId}/settings/economy": {
+      "schema": { "$ref": "#/entities/EconomySettings" },
+      "description": "Stores rewarded ad daily cap, daily/weekly goals, and album data under settingId 'economy'."
     }
   }
 }

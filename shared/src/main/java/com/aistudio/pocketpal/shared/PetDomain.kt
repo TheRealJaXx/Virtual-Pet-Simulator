@@ -1,7 +1,9 @@
 package com.aistudio.pocketpal.shared
 
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 
 enum class PetSpecies(
   val displayName: String,
@@ -122,11 +124,12 @@ enum class TamagotchiSelection(val label: String) {
   HEALTH("Health"),
   CLEANUP("Cleanup"),
   STATS("Stats"),
-  SHOP("Shop");
+  SHOP("Shop"),
+  SITTER("Sitter");
 
   companion object {
     val topSlots: List<TamagotchiSelection?> = listOf(FEEDING, LIGHT, PLAYING, EDUCATION, MUSIC)
-    val bottomSlots: List<TamagotchiSelection?> = listOf(HEALTH, CLEANUP, STATS, SHOP, null)
+    val bottomSlots: List<TamagotchiSelection?> = listOf(HEALTH, CLEANUP, STATS, SHOP, SITTER)
     val orderedUsable: List<TamagotchiSelection> = (topSlots + bottomSlots).filterNotNull()
   }
 }
@@ -144,11 +147,21 @@ data class FoodItem(
   val happinessGain: Int,
   val energyGain: Int = 0,
   val healthGain: Int = 0,
+  val priceCoins: Int = 0,
   val previewColorHex: Long,
 )
 
 object FoodCatalog {
   val items: List<FoodItem> = listOf(
+    FoodItem(
+      id = "plain_cracker",
+      name = "Cracker",
+      category = FoodCategory.SNACKS,
+      hungerGain = 12,
+      happinessGain = 2,
+      priceCoins = 0,
+      previewColorHex = 0xFFE6C999,
+    ),
     FoodItem(
       id = "chicken",
       name = "Chicken",
@@ -156,6 +169,7 @@ object FoodCatalog {
       hungerGain = 30,
       happinessGain = 10,
       energyGain = 4,
+      priceCoins = 3,
       previewColorHex = 0xFFD9823B,
     ),
     FoodItem(
@@ -165,6 +179,7 @@ object FoodCatalog {
       hungerGain = 24,
       happinessGain = 6,
       energyGain = 4,
+      priceCoins = 3,
       previewColorHex = 0xFFF5F1E6,
     ),
     FoodItem(
@@ -173,7 +188,18 @@ object FoodCatalog {
       category = FoodCategory.SNACKS,
       hungerGain = 18,
       happinessGain = 16,
+      priceCoins = 6,
       previewColorHex = 0xFFE06D53,
+    ),
+    FoodItem(
+      id = "plain_water",
+      name = "Water",
+      category = FoodCategory.DRINKS,
+      hungerGain = 8,
+      happinessGain = 2,
+      energyGain = 4,
+      priceCoins = 0,
+      previewColorHex = 0xFF9AD9F5,
     ),
     FoodItem(
       id = "warm_milk",
@@ -182,6 +208,7 @@ object FoodCatalog {
       hungerGain = 16,
       happinessGain = 8,
       energyGain = 14,
+      priceCoins = 3,
       previewColorHex = 0xFFFFFBF2,
     ),
     FoodItem(
@@ -191,6 +218,7 @@ object FoodCatalog {
       hungerGain = 12,
       happinessGain = 18,
       energyGain = 6,
+      priceCoins = 5,
       previewColorHex = 0xFFE85D75,
     ),
     FoodItem(
@@ -201,6 +229,7 @@ object FoodCatalog {
       happinessGain = 8,
       energyGain = 10,
       healthGain = 14,
+      priceCoins = 5,
       previewColorHex = 0xFF66A87A,
     ),
   )
@@ -290,6 +319,34 @@ object AccessoryCatalog {
       priceCoins = 160,
       previewColorHex = 0xFFF2B705,
     ),
+    AccessoryItem(
+      id = "flower_bow",
+      name = "Daisy Bow",
+      description = "Crisp petal bow with a sunny center.",
+      priceCoins = EconomyConfig.ACC_PRICE_FLOWER_BOW,
+      previewColorHex = 0xFFF48FB1,
+    ),
+    AccessoryItem(
+      id = "wizard_hat",
+      name = "Star Wizard",
+      description = "Pointed indigo hat stitched with gold stars.",
+      priceCoins = EconomyConfig.ACC_PRICE_WIZARD_HAT,
+      previewColorHex = 0xFF5C4DB1,
+    ),
+    AccessoryItem(
+      id = "angel_halo",
+      name = "Cloud Halo",
+      description = "Warm floating ring of golden pixel light.",
+      priceCoins = EconomyConfig.ACC_PRICE_ANGEL_HALO,
+      previewColorHex = 0xFFFFE066,
+    ),
+    AccessoryItem(
+      id = "royal_cape",
+      name = "Royal Cape",
+      description = "Plush crimson mantle with a gold clasp.",
+      priceCoins = EconomyConfig.ACC_PRICE_ROYAL_CAPE,
+      previewColorHex = 0xFFB71C1C,
+    ),
   )
 
   fun findById(id: String): AccessoryItem? = items.firstOrNull { it.id == id }
@@ -343,6 +400,24 @@ object RoomThemeCatalog {
       lcdFloorHex = 0xFF3A3E5B,
       lcdAccentHex = 0xFFF0C66E,
     ),
+    RoomTheme(
+      id = "LANTERN_GARDEN",
+      name = "Lantern Garden",
+      description = "Twilight jade moss warmed by paper lanterns.",
+      priceCoins = EconomyConfig.THEME_PRICE_LANTERN_GARDEN,
+      lcdBgHex = 0xFF2F453E,
+      lcdFloorHex = 0xFF425E51,
+      lcdAccentHex = 0xFFF4B961,
+    ),
+    RoomTheme(
+      id = "CLOUD_SANCTUARY",
+      name = "Cloud Sanctuary",
+      description = "Airy pearl-lavender skies with gilded trim.",
+      priceCoins = EconomyConfig.THEME_PRICE_CLOUD_SANCTUARY,
+      lcdBgHex = 0xFFECE6F8,
+      lcdFloorHex = 0xFFD5CEF0,
+      lcdAccentHex = 0xFFF2C94C,
+    ),
   )
 
   fun findById(id: String): RoomTheme =
@@ -375,7 +450,27 @@ data class PetSnapshot(
   val lastCheckInEpochDay: Int = 0,
   val createdAtMillis: Long = 0L,
   val updatedAtMillis: Long = 0L,
+  val unconsumedHungerMs: Long = 0L,
+  val unconsumedHygieneMs: Long = 0L,
+  val unconsumedHappinessMs: Long = 0L,
+  val unconsumedEnergyMs: Long = 0L,
+  val sitterUntilMillis: Long = 0L,
+  val sitterHiresToday: Int = 0,
+  val sitterHireEpochDay: Int = 0,
 ) {
+  fun isSitterActive(nowMillis: Long): Boolean = sitterUntilMillis > nowMillis
+
+  fun sitterRemainingMillis(nowMillis: Long): Long =
+    (sitterUntilMillis - nowMillis).coerceAtLeast(0L)
+
+  fun sitterHiresUsedToday(todayEpochDay: Int): Int =
+    if (sitterHireEpochDay == todayEpochDay) sitterHiresToday.coerceAtLeast(0) else 0
+
+  fun canHireSitterToday(nowMillis: Long, todayEpochDay: Int): Boolean =
+    stage != EvolutionStage.EGG &&
+      !isSitterActive(nowMillis) &&
+      sitterHiresUsedToday(todayEpochDay) < SITTER_MAX_HIRES_PER_DAY
+
   val mood: PetMood
     get() = when {
       sleeping -> PetMood.SLEEPING
@@ -405,7 +500,8 @@ data class PetSnapshot(
     if (sleeping &&
       selection != TamagotchiSelection.LIGHT &&
       selection != TamagotchiSelection.SHOP &&
-      selection != TamagotchiSelection.STATS
+      selection != TamagotchiSelection.STATS &&
+      selection != TamagotchiSelection.SITTER
     ) {
       return "$name is sleeping!"
     }
@@ -418,7 +514,8 @@ data class PetSnapshot(
       TamagotchiSelection.LIGHT,
       TamagotchiSelection.PLAYING,
       TamagotchiSelection.SHOP,
-      TamagotchiSelection.STATS -> null
+      TamagotchiSelection.STATS,
+      TamagotchiSelection.SITTER -> null
     }
   }
 
@@ -426,12 +523,17 @@ data class PetSnapshot(
     const val MAX_PET_SLOTS = 3
     val PET_SLOT_IDS: List<String> = listOf("primary", "slot_2", "slot_3")
     const val MILLIS_PER_DAY = 86_400_000L
-    const val POOP_SICK_DELAY_MILLIS = 20L * 60_000L
+    const val MAX_DECAY_ELAPSED_MILLIS = 24L * 3_600_000L
+    const val POOP_SICK_DELAY_MILLIS = 90L * 60_000L
     const val LOW_HUNGER_SICK_DELAY_MILLIS = 3L * 3_600_000L
     const val EGG_WAIT_MILLIS = 10_000L
     const val EGG_HATCH_ANIM_MILLIS = 5_000L
     const val EGG_EXPLOSION_MILLIS = 1_200L
     const val EGG_TOTAL_HATCH_MILLIS = EGG_WAIT_MILLIS + EGG_HATCH_ANIM_MILLIS + EGG_EXPLOSION_MILLIS
+    const val SITTER_DURATION_MILLIS = 3L * 3_600_000L
+    const val SITTER_COST_COINS = 40
+    const val SITTER_MAX_HIRES_PER_DAY = 3
+    const val SITTER_REMINDER_BEFORE_EXPIRY_MILLIS = 15L * 60_000L
   }
 }
 
@@ -443,11 +545,80 @@ data class CareActionOutcome(
 )
 
 object StatDecayEngine {
+  private data class StatAdvance(
+    val nextValue: Int,
+    val leftoverMs: Long,
+  )
+
+  private fun advanceDropStat(
+    currentValue: Int,
+    ratePerHour: Double,
+    rawElapsedMs: Long,
+    unconsumedMs: Long,
+    minVal: Int,
+  ): StatAdvance {
+    if (ratePerHour <= 0.0 || currentValue <= minVal) {
+      return StatAdvance(nextValue = currentValue.coerceAtLeast(minVal), leftoverMs = 0L)
+    }
+    val totalElapsedMs = min(
+      (rawElapsedMs + unconsumedMs).coerceAtLeast(0L),
+      PetSnapshot.MAX_DECAY_ELAPSED_MILLIS,
+    )
+    val floatDrop = (totalElapsedMs / 3_600_000.0) * ratePerHour
+    val wholeDrop = floor(floatDrop + 1e-9).toInt().coerceAtLeast(0)
+    val appliedDrop = min(wholeDrop, (currentValue - minVal).coerceAtLeast(0))
+    val nextValue = max(minVal, currentValue - appliedDrop)
+    val consumedMs = when {
+      nextValue <= minVal -> totalElapsedMs
+      appliedDrop > 0 -> (appliedDrop / ratePerHour * 3_600_000.0).roundToLong().coerceIn(0L, totalElapsedMs)
+      else -> 0L
+    }
+    return StatAdvance(
+      nextValue = nextValue,
+      leftoverMs = (totalElapsedMs - consumedMs).coerceAtLeast(0L),
+    )
+  }
+
+  private fun advanceGainStat(
+    currentValue: Int,
+    ratePerHour: Double,
+    rawElapsedMs: Long,
+    unconsumedMs: Long,
+    maxVal: Int,
+  ): StatAdvance {
+    if (ratePerHour <= 0.0 || currentValue >= maxVal) {
+      return StatAdvance(nextValue = currentValue.coerceAtMost(maxVal), leftoverMs = 0L)
+    }
+    val totalElapsedMs = min(
+      (rawElapsedMs + unconsumedMs).coerceAtLeast(0L),
+      PetSnapshot.MAX_DECAY_ELAPSED_MILLIS,
+    )
+    val floatGain = (totalElapsedMs / 3_600_000.0) * ratePerHour
+    val wholeGain = floor(floatGain + 1e-9).toInt().coerceAtLeast(0)
+    val appliedGain = min(wholeGain, (maxVal - currentValue).coerceAtLeast(0))
+    val nextValue = min(maxVal, currentValue + appliedGain)
+    val consumedMs = when {
+      nextValue >= maxVal -> totalElapsedMs
+      appliedGain > 0 -> (appliedGain / ratePerHour * 3_600_000.0).roundToLong().coerceIn(0L, totalElapsedMs)
+      else -> 0L
+    }
+    return StatAdvance(
+      nextValue = nextValue,
+      leftoverMs = (totalElapsedMs - consumedMs).coerceAtLeast(0L),
+    )
+  }
+
   /**
-   * Applies elapsed stat decay, 1-year-per-day aging/evolution, 3–5x/day poop spawning,
-   * and sickness triggers (poop > 20m or hunger < 40% for 3 hours).
+   * Applies elapsed stat decay without losing fractional decay on frequent interactions,
+   * splits any active Pet Sitter window at sitterUntilMillis, applies 1-year-per-day
+   * aging/evolution, 3–5x/day poop spawning, and sickness triggers
+   * (poop > 90m using active time + at most 90m absence, or hunger < 40% for 3 hours).
    */
-  fun applyElapsedDecay(snapshot: PetSnapshot, nowMillis: Long): PetSnapshot {
+  fun applyElapsedDecay(
+    snapshot: PetSnapshot,
+    nowMillis: Long,
+    lastActiveAtMillis: Long = 0L,
+  ): PetSnapshot {
     val ageDays = snapshot.ageDays(nowMillis)
     val agedStage = EvolutionStage.stageForAge(ageDays, snapshot.stage)
     if (agedStage == EvolutionStage.EGG) {
@@ -455,30 +626,124 @@ object StatDecayEngine {
     }
 
     val updatedAt = snapshot.updatedAtMillis
-    val elapsedMinutes = if (updatedAt > 0L && nowMillis > updatedAt) {
-      ((nowMillis - updatedAt) / 60_000L).toInt()
-    } else {
-      0
-    }
+    val rawStart = if (updatedAt > 0L && nowMillis > updatedAt) updatedAt else nowMillis
 
-    val effectiveHours = min(elapsedMinutes / 60f, 24f)
-    val hungerPerHour = hungerDecayPerHourForStage(snapshot.stage)
-    val hungerDrop = if (elapsedMinutes >= 5) (effectiveHours * hungerPerHour).toInt() else 0
-    val hygieneDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
-    val happinessDrop = if (elapsedMinutes >= 5) (effectiveHours * 2.5f).toInt() else 0
-
-    val newHunger = max(0, snapshot.hunger - hungerDrop)
-    val newHygiene = max(10, snapshot.hygiene - hygieneDrop)
-    val newEnergy = if (elapsedMinutes >= 5) {
-      if (snapshot.sleeping) {
-        min(100, snapshot.energy + (effectiveHours * 18f).toInt())
+    // Split the elapsed window at sitterUntilMillis when a sitter covers part or all of it.
+    if (snapshot.sitterUntilMillis > rawStart) {
+      val coveredEnd = min(nowMillis, snapshot.sitterUntilMillis)
+      val coveredMs = (coveredEnd - rawStart).coerceAtLeast(0L)
+      val energyAdv = if (snapshot.sleeping && coveredMs > 0L) {
+        advanceGainStat(
+          currentValue = snapshot.energy,
+          ratePerHour = 18.0,
+          rawElapsedMs = coveredMs,
+          unconsumedMs = snapshot.unconsumedEnergyMs,
+          maxVal = 100,
+        )
       } else {
-        max(10, snapshot.energy - (effectiveHours * 3f).toInt())
+        StatAdvance(nextValue = snapshot.energy, leftoverMs = snapshot.unconsumedEnergyMs)
       }
-    } else {
-      snapshot.energy
+      val poopAnchor = snapshot.lastPoopAtMillis.takeIf { it > 0L }
+        ?: snapshot.createdAtMillis.takeIf { it > 0L }
+        ?: rawStart
+      val advancedLastPoopAt = if (coveredMs > 0L) poopAnchor + coveredMs else snapshot.lastPoopAtMillis
+      val advancedLowHungerSince = if (snapshot.lowHungerSinceMillis > 0L && coveredMs > 0L) {
+        snapshot.lowHungerSinceMillis + coveredMs
+      } else {
+        snapshot.lowHungerSinceMillis
+      }
+      val coveredSnapshot = snapshot.copy(
+        stage = EvolutionStage.stageForAge(snapshot.ageDays(coveredEnd), snapshot.stage),
+        energy = energyAdv.nextValue,
+        poopPresent = false,
+        poopCreatedAtMillis = 0L,
+        lastPoopAtMillis = advancedLastPoopAt,
+        lowHungerSinceMillis = advancedLowHungerSince,
+        updatedAtMillis = if (coveredMs > 0L) coveredEnd else snapshot.updatedAtMillis,
+        unconsumedEnergyMs = energyAdv.leftoverMs,
+      )
+      if (coveredEnd >= nowMillis) {
+        return coveredSnapshot.copy(stage = agedStage)
+      }
+      val uncoveredLastActive = if (lastActiveAtMillis > 0L) {
+        max(lastActiveAtMillis, coveredEnd)
+      } else {
+        0L
+      }
+      return applyUncoveredDecay(
+        snapshot = coveredSnapshot,
+        nowMillis = nowMillis,
+        lastActiveAtMillis = uncoveredLastActive,
+        agedStage = agedStage,
+      )
     }
-    val newHappiness = max(15, snapshot.happiness - happinessDrop)
+
+    return applyUncoveredDecay(
+      snapshot = snapshot,
+      nowMillis = nowMillis,
+      lastActiveAtMillis = lastActiveAtMillis,
+      agedStage = agedStage,
+    )
+  }
+
+  private fun applyUncoveredDecay(
+    snapshot: PetSnapshot,
+    nowMillis: Long,
+    lastActiveAtMillis: Long,
+    agedStage: EvolutionStage,
+  ): PetSnapshot {
+    val updatedAt = snapshot.updatedAtMillis
+    val rawElapsedMs = if (updatedAt > 0L && nowMillis > updatedAt) {
+      (nowMillis - updatedAt).coerceAtLeast(0L)
+    } else {
+      0L
+    }
+    val effectiveHours = min(rawElapsedMs / 3_600_000.0, 24.0).toFloat()
+
+    val hungerPerHour = hungerDecayPerHourForStage(snapshot.stage).toDouble()
+    val hungerAdv = advanceDropStat(
+      currentValue = snapshot.hunger,
+      ratePerHour = hungerPerHour,
+      rawElapsedMs = rawElapsedMs,
+      unconsumedMs = snapshot.unconsumedHungerMs,
+      minVal = 0,
+    )
+    val hygieneAdv = advanceDropStat(
+      currentValue = snapshot.hygiene,
+      ratePerHour = 2.5,
+      rawElapsedMs = rawElapsedMs,
+      unconsumedMs = snapshot.unconsumedHygieneMs,
+      minVal = 10,
+    )
+    val happinessAdv = advanceDropStat(
+      currentValue = snapshot.happiness,
+      ratePerHour = 2.5,
+      rawElapsedMs = rawElapsedMs,
+      unconsumedMs = snapshot.unconsumedHappinessMs,
+      minVal = 15,
+    )
+    val energyAdv = if (snapshot.sleeping) {
+      advanceGainStat(
+        currentValue = snapshot.energy,
+        ratePerHour = 18.0,
+        rawElapsedMs = rawElapsedMs,
+        unconsumedMs = snapshot.unconsumedEnergyMs,
+        maxVal = 100,
+      )
+    } else {
+      advanceDropStat(
+        currentValue = snapshot.energy,
+        ratePerHour = 3.0,
+        rawElapsedMs = rawElapsedMs,
+        unconsumedMs = snapshot.unconsumedEnergyMs,
+        minVal = 10,
+      )
+    }
+
+    val newHunger = hungerAdv.nextValue
+    val newHygiene = hygieneAdv.nextValue
+    val newEnergy = energyAdv.nextValue
+    val newHappiness = happinessAdv.nextValue
 
     // Schedule poop roughly 3-5 times per day (every 4.8h to 7.2h while awake)
     var newPoopPresent = snapshot.poopPresent
@@ -510,14 +775,37 @@ object StatDecayEngine {
       else -> nowMillis
     }
 
-    // Trigger sickness if poop sat > 20m OR hunger stayed < 40% for 3h
+    // Poop sickness delay is 90 minutes. When lastActiveAtMillis is provided, count only
+    // time the app was in use plus at most 90 minutes of absence so sleeping overnight alone
+    // never makes the pet sick. Strict '>' guarantees 0 in-use + 90m capped absence != sick.
+    val effectivePoopExposureMs = if (newPoopPresent && newPoopCreatedAt > 0L) {
+      if (lastActiveAtMillis > 0L && lastActiveAtMillis < nowMillis) {
+        val inUseBeforeAbsence = (lastActiveAtMillis - newPoopCreatedAt).coerceAtLeast(0L)
+        val absenceStart = max(newPoopCreatedAt, lastActiveAtMillis)
+        val cappedAbsence = (nowMillis - absenceStart)
+          .coerceAtLeast(0L)
+          .coerceAtMost(PetSnapshot.POOP_SICK_DELAY_MILLIS)
+        inUseBeforeAbsence + cappedAbsence
+      } else {
+        (nowMillis - newPoopCreatedAt).coerceAtLeast(0L)
+      }
+    } else {
+      0L
+    }
+
     val sickFromPoop = newPoopPresent && newPoopCreatedAt > 0L &&
-      (nowMillis - newPoopCreatedAt) >= PetSnapshot.POOP_SICK_DELAY_MILLIS
+      effectivePoopExposureMs > PetSnapshot.POOP_SICK_DELAY_MILLIS
     val sickFromHunger = newHunger < 40 && newLowHungerSince > 0L &&
       (nowMillis - newLowHungerSince) >= PetSnapshot.LOW_HUNGER_SICK_DELAY_MILLIS
     val newSick = snapshot.sick || sickFromPoop || sickFromHunger
 
-    val healthDrop = if (newSick && !snapshot.sick) 45 else if (newSick && elapsedMinutes >= 5) (effectiveHours * 3f).toInt() else 0
+    val healthDrop = if (newSick && !snapshot.sick) {
+      45
+    } else if (newSick && rawElapsedMs > 0L) {
+      (effectiveHours * 3f).toInt()
+    } else {
+      0
+    }
     val newHealth = if (newSick) {
       min(45, max(15, snapshot.health - healthDrop))
     } else {
@@ -537,7 +825,11 @@ object StatDecayEngine {
       lowHungerSinceMillis = newLowHungerSince,
       sick = newSick,
       sleeping = snapshot.sleeping,
-      updatedAtMillis = if (elapsedMinutes >= 5) nowMillis else snapshot.updatedAtMillis,
+      updatedAtMillis = if (rawElapsedMs > 0L) nowMillis else snapshot.updatedAtMillis,
+      unconsumedHungerMs = hungerAdv.leftoverMs,
+      unconsumedHygieneMs = hygieneAdv.leftoverMs,
+      unconsumedHappinessMs = happinessAdv.leftoverMs,
+      unconsumedEnergyMs = energyAdv.leftoverMs,
     )
   }
 
@@ -577,6 +869,10 @@ object StatDecayEngine {
       sick = false,
       sleeping = false,
       updatedAtMillis = nowMillis,
+      unconsumedHungerMs = 0L,
+      unconsumedHygieneMs = 0L,
+      unconsumedHappinessMs = 0L,
+      unconsumedEnergyMs = 0L,
     )
     return CareActionOutcome(
       updated = baby,
@@ -590,17 +886,21 @@ object StatDecayEngine {
     snapshot: PetSnapshot,
     food: FoodItem,
     nowMillis: Long,
+    lastActiveAtMillis: Long = 0L,
   ): CareActionOutcome {
-    val base = applyElapsedDecay(snapshot, nowMillis)
+    val base = applyElapsedDecay(snapshot, nowMillis, lastActiveAtMillis)
     val scaledHungerGain = hungerGainForStage(food.hungerGain, base.stage)
     val nextHunger = min(100, base.hunger + scaledHungerGain)
+    val nextCoins = (base.coins - food.priceCoins.coerceAtLeast(0)).coerceAtLeast(0)
     val next = base.copy(
+      coins = nextCoins,
       hunger = nextHunger,
       happiness = min(100, base.happiness + food.happinessGain),
       energy = min(100, base.energy + food.energyGain),
       health = if (base.sick) base.health else min(100, base.health + food.healthGain),
       lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
       sleeping = false,
+      unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
     )
     val nextStage = EvolutionStage.stageForAge(next.ageDays(nowMillis), next.stage)
     val evolvedTo = if (nextStage != snapshot.stage) nextStage else null
@@ -611,7 +911,7 @@ object StatDecayEngine {
     )
     return CareActionOutcome(
       updated = finalSnapshot,
-      coinsGained = 0,
+      coinsGained = -food.priceCoins.coerceAtLeast(0),
       evolvedTo = evolvedTo,
       logTitle = "$verb ${base.name} ${food.name}",
     )
@@ -621,8 +921,9 @@ object StatDecayEngine {
     snapshot: PetSnapshot,
     action: PetCareAction,
     nowMillis: Long,
+    lastActiveAtMillis: Long = 0L,
   ): CareActionOutcome {
-    val base = applyElapsedDecay(snapshot, nowMillis)
+    val base = applyElapsedDecay(snapshot, nowMillis, lastActiveAtMillis)
     var next = base
     var title = ""
 
@@ -634,6 +935,7 @@ object StatDecayEngine {
           happiness = min(100, base.happiness + 8),
           lowHungerSinceMillis = if (nextHunger < 40) base.lowHungerSinceMillis else 0L,
           sleeping = false,
+          unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
         )
         title = "Fed ${base.name} a tasty snack"
       }
@@ -645,6 +947,8 @@ object StatDecayEngine {
           poopPresent = false,
           poopCreatedAtMillis = 0L,
           sleeping = false,
+          unconsumedHygieneMs = 0L,
+          unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
         )
         title = "Mopped up & cleaned ${base.name}'s room"
       }
@@ -692,6 +996,7 @@ object StatDecayEngine {
       PetCareAction.SLEEP -> {
         next = base.copy(
           sleeping = true,
+          unconsumedEnergyMs = if (!base.sleeping) 0L else base.unconsumedEnergyMs,
         )
         title = "${base.name} tucked in for a cozy nap"
       }
@@ -700,6 +1005,7 @@ object StatDecayEngine {
         next = base.copy(
           sleeping = false,
           happiness = min(100, base.happiness + 6),
+          unconsumedEnergyMs = if (base.sleeping) 0L else base.unconsumedEnergyMs,
         )
         title = "${base.name} woke up refreshed!"
       }
@@ -878,3 +1184,155 @@ object PetMiniGameCatalog {
   }
 }
 
+data class DailyCheckInReward(
+  val dayInCycle: Int,
+  val newStreak: Int,
+  val coinsAwarded: Int,
+  val epochDay: Int,
+  val wasReset: Boolean,
+)
+
+object DailyCheckInEngine {
+  val REWARD_CYCLE: List<Int> = listOf(10, 15, 20, 25, 30, 40, 60)
+
+  fun localEpochDay(nowMillis: Long, tzOffsetMillis: Long): Int {
+    val adjusted = nowMillis + tzOffsetMillis
+    return floor(adjusted.toDouble() / PetSnapshot.MILLIS_PER_DAY.toDouble()).toInt().coerceAtLeast(0)
+  }
+
+  fun evaluate(
+    currentStreak: Int,
+    lastCheckInEpochDay: Int,
+    todayEpochDay: Int,
+  ): DailyCheckInReward? {
+    if (lastCheckInEpochDay >= todayEpochDay && lastCheckInEpochDay > 0) {
+      return null
+    }
+    val continued = lastCheckInEpochDay > 0 && lastCheckInEpochDay == todayEpochDay - 1
+    val newStreak = if (continued) currentStreak.coerceAtLeast(0) + 1 else 1
+    val dayInCycle = ((newStreak - 1) % REWARD_CYCLE.size) + 1
+    return DailyCheckInReward(
+      dayInCycle = dayInCycle,
+      newStreak = newStreak,
+      coinsAwarded = REWARD_CYCLE[dayInCycle - 1],
+      epochDay = todayEpochDay,
+      wasReset = lastCheckInEpochDay > 0 && !continued,
+    )
+  }
+}
+
+data class MiniGameQuotaStatus(
+  val playsUsedInWindow: Int,
+  val remainingPaidPlays: Int,
+  val cooldownMillis: Long,
+) {
+  val isOnCooldown: Boolean
+    get() = remainingPaidPlays <= 0
+}
+
+object MiniGameQuota {
+  const val MAX_PAID_PLAYS_PER_HOUR = 5
+  const val WINDOW_MILLIS = 3_600_000L
+
+  fun prune(timestamps: List<Long>, nowMillis: Long): List<Long> {
+    val cutoff = nowMillis - WINDOW_MILLIS
+    return timestamps.filter { it > cutoff && it <= nowMillis + 60_000L }.sorted()
+  }
+
+  fun status(timestamps: List<Long>, nowMillis: Long): MiniGameQuotaStatus {
+    val active = prune(timestamps, nowMillis)
+    val used = active.size
+    val remaining = (MAX_PAID_PLAYS_PER_HOUR - used).coerceAtLeast(0)
+    val cooldown = if (remaining == 0 && active.isNotEmpty()) {
+      val expireIndex = (active.size - MAX_PAID_PLAYS_PER_HOUR).coerceAtLeast(0)
+      (active[expireIndex] + WINDOW_MILLIS - nowMillis).coerceAtLeast(0L)
+    } else {
+      0L
+    }
+    return MiniGameQuotaStatus(
+      playsUsedInWindow = used,
+      remainingPaidPlays = remaining,
+      cooldownMillis = cooldown,
+    )
+  }
+
+  fun formatCooldown(cooldownMillis: Long): String {
+    if (cooldownMillis <= 0L) return "Ready"
+    val totalMinutes = ((cooldownMillis + 59_999L) / 60_000L).coerceAtLeast(1L)
+    return if (totalMinutes >= 60L) "1h" else "${totalMinutes}m"
+  }
+}
+
+enum class SitterHireMethod(val wireName: String, val label: String) {
+  AD("AD", "Watch Ad"),
+  COINS("COINS", "${PetSnapshot.SITTER_COST_COINS} Coins"),
+}
+
+object PetSitterEngine {
+  fun formatRemaining(remainingMillis: Long): String {
+    if (remainingMillis <= 0L) return "0m left"
+    val totalMinutes = ((remainingMillis + 59_999L) / 60_000L).coerceAtLeast(1L)
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+      hours > 0L && minutes > 0L -> "${hours}h ${minutes}m left"
+      hours > 0L -> "${hours}h 0m left"
+      else -> "${minutes}m left"
+    }
+  }
+
+  fun hireSitter(
+    snapshot: PetSnapshot,
+    method: SitterHireMethod,
+    nowMillis: Long,
+    todayEpochDay: Int,
+    lastActiveAtMillis: Long = 0L,
+  ): Result<CareActionOutcome> {
+    if (snapshot.stage == EvolutionStage.EGG) {
+      return Result.failure(IllegalStateException("${snapshot.name} is still hatching!"))
+    }
+    if (snapshot.isSitterActive(nowMillis)) {
+      return Result.failure(
+        IllegalStateException("A sitter is already watching ${snapshot.name} (${formatRemaining(snapshot.sitterRemainingMillis(nowMillis))}).")
+      )
+    }
+    val usedToday = snapshot.sitterHiresUsedToday(todayEpochDay)
+    if (usedToday >= PetSnapshot.SITTER_MAX_HIRES_PER_DAY) {
+      return Result.failure(
+        IllegalStateException("Daily sitter limit reached (${PetSnapshot.SITTER_MAX_HIRES_PER_DAY}/day) for ${snapshot.name}.")
+      )
+    }
+    val coinCost = if (method == SitterHireMethod.COINS) PetSnapshot.SITTER_COST_COINS else 0
+    if (coinCost > 0 && snapshot.coins < coinCost) {
+      val diff = coinCost - snapshot.coins
+      return Result.failure(
+        IllegalStateException("Need $diff more coin${if (diff == 1) "" else "s"} to hire a sitter!")
+      )
+    }
+
+    val base = StatDecayEngine.applyElapsedDecay(snapshot, nowMillis, lastActiveAtMillis)
+    val updated = base.copy(
+      coins = (base.coins - coinCost).coerceAtLeast(0),
+      poopPresent = false,
+      poopCreatedAtMillis = 0L,
+      lastPoopAtMillis = nowMillis,
+      sitterUntilMillis = nowMillis + PetSnapshot.SITTER_DURATION_MILLIS,
+      sitterHiresToday = usedToday + 1,
+      sitterHireEpochDay = todayEpochDay,
+      updatedAtMillis = nowMillis,
+    )
+    val label = if (method == SitterHireMethod.AD) {
+      "Hired sitter for ${base.name} (Ad)"
+    } else {
+      "Hired sitter for ${base.name} (-${coinCost}c)"
+    }
+    return Result.success(
+      CareActionOutcome(
+        updated = updated,
+        coinsGained = -coinCost,
+        evolvedTo = null,
+        logTitle = label.take(80),
+      )
+    )
+  }
+}

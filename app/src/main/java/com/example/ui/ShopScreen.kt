@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Button
@@ -46,19 +48,26 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aistudio.pocketpal.shared.AccessoryCatalog
 import com.aistudio.pocketpal.shared.AccessoryItem
+import com.aistudio.pocketpal.shared.EconomyConfig
+import com.aistudio.pocketpal.shared.PixelAccessoryIcon
 import com.aistudio.pocketpal.shared.RoomTheme
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.example.R
 import com.example.ads.rememberRewardedAdController
+import com.example.data.EconomyState
 import com.example.data.PetProfile
 
 @Composable
 fun ShopScreen(
   pet: PetProfile?,
+  economy: EconomyState = EconomyState(),
+  adClaimsRemaining: Int = EconomyConfig.AD_COIN_DAILY_LIMIT,
   isBusy: Boolean,
   onBuyOrEquipAccessory: (AccessoryItem) -> Unit,
   onBuyOrEquipTheme: (RoomTheme) -> Unit,
   onRewardedAdEarned: () -> Unit,
+  onOpenGoals: () -> Unit = {},
+  onOpenAlbum: () -> Unit = {},
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
@@ -140,7 +149,38 @@ fun ShopScreen(
             }
           }
 
-          // Optional Free-to-Play Rewarded Ad Card
+          val hasClaimableGoal = economy.goals.dailyGoals.any { it.canClaim } ||
+            (economy.goals.weeklyGoal?.canClaim == true)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            FilledTonalButton(
+              onClick = onOpenGoals,
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("shop_open_goals_button"),
+            ) {
+              Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(if (hasClaimableGoal) "Goals • !" else "Goals", style = MaterialTheme.typography.labelLarge)
+            }
+            OutlinedButton(
+              onClick = onOpenAlbum,
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("shop_open_album_button"),
+            ) {
+              Icon(Icons.Filled.CollectionsBookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Album", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+
+          // Optional Free-to-Play Rewarded Ad Card (+50 coins, capped daily across all placements)
+          val canShowShopAd = rewardedAdController.isReady && adClaimsRemaining > 0
           Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -160,34 +200,44 @@ fun ShopScreen(
                   tint = MaterialTheme.colorScheme.primary,
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("Sponsor Treat Box", style = MaterialTheme.typography.titleMedium)
+                  Text("Sponsor Coin Box", style = MaterialTheme.typography.titleMedium)
                   Text(
-                    stringResource(R.string.rewarded_ad_badge),
+                    "$adClaimsRemaining/${EconomyConfig.AD_COIN_DAILY_LIMIT} ad claims left today",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("shop_ad_quota_label"),
                   )
                 }
               }
               Text(
-                "Optional short ad to gift ${pet.name} +25 Coins & a cozy snack. Zero paywalls—everything is unlockable just by playing!",
+                if (adClaimsRemaining <= 0) {
+                  "You've used all ${EconomyConfig.AD_COIN_DAILY_LIMIT} daily ad coin rewards. Resets tomorrow!"
+                } else {
+                  "Optional short ad to gift ${pet.name} +${EconomyConfig.SHOP_AD_COINS_REWARD} Coins & a cozy snack. Shared across Shop and mini-game 2x bonuses."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
               )
-              Button(
-                onClick = {
-                  rewardedAdController.show(
-                    onRewardEarned = onRewardedAdEarned,
-                    onUnavailable = onShowMessage,
+              if (canShowShopAd) {
+                Button(
+                  onClick = {
+                    rewardedAdController.show(
+                      onRewardEarned = onRewardedAdEarned,
+                      onUnavailable = onShowMessage,
+                    )
+                  },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("watch_rewarded_ad_button"),
+                ) {
+                  Icon(Icons.Filled.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text(
+                    "Watch ad for +${EconomyConfig.SHOP_AD_COINS_REWARD} coins",
+                    style = MaterialTheme.typography.labelLarge,
                   )
-                },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(48.dp)
-                  .testTag("watch_rewarded_ad_button"),
-              ) {
-                Icon(Icons.Filled.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.rewarded_ad_cta), style = MaterialTheme.typography.labelLarge)
+                }
               }
             }
           }
@@ -196,10 +246,12 @@ fun ShopScreen(
 
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AccessoryCatalog.items.forEach { item ->
-              val isOwned = pet.unlockedAccessories.contains(item.id)
+              val isOwned = pet.unlockedAccessories.contains(item.id) ||
+                economy.album.unlockedAccessories.contains(item.id)
               val isEquipped = pet.equippedAccessoryId == item.id
               ShopItemCard(
                 swatchColor = Color(item.previewColorHex),
+                accessoryPreview = item,
                 name = item.name,
                 description = item.description,
                 priceCoins = item.priceCoins,
@@ -217,10 +269,13 @@ fun ShopScreen(
 
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             RoomThemeCatalog.themes.forEach { theme ->
-              val isOwned = pet.unlockedThemes.contains(theme.id) || theme.priceCoins == 0
+              val isOwned = pet.unlockedThemes.contains(theme.id) ||
+                economy.album.unlockedThemes.contains(theme.id) ||
+                theme.priceCoins == 0
               val isEquipped = pet.equippedThemeId == theme.id
               ShopItemCard(
                 swatchColor = Color(theme.lcdBgHex),
+                accessoryPreview = null,
                 name = theme.name,
                 description = theme.description,
                 priceCoins = theme.priceCoins,
@@ -242,6 +297,7 @@ fun ShopScreen(
 @Composable
 private fun ShopItemCard(
   swatchColor: Color,
+  accessoryPreview: AccessoryItem?,
   name: String,
   description: String,
   priceCoins: Int,
@@ -268,13 +324,30 @@ private fun ShopItemCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(CircleShape)
-          .background(swatchColor)
-          .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
-      )
+      if (accessoryPreview != null) {
+        Box(
+          modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          PixelAccessoryIcon(
+            accessoryId = accessoryPreview.id,
+            accentColorHex = accessoryPreview.previewColorHex,
+            modifier = Modifier.size(34.dp),
+          )
+        }
+      } else {
+        Box(
+          modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(swatchColor)
+            .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
+        )
+      }
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(name, style = MaterialTheme.typography.titleMedium)

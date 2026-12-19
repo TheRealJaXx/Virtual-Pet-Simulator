@@ -4,13 +4,21 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aistudio.pocketpal.shared.AccessoryItem
+import com.aistudio.pocketpal.shared.CareActionOutcome
+import com.aistudio.pocketpal.shared.DailyCheckInReward
+import com.aistudio.pocketpal.shared.EconomyConfig
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.FoodItem
+import com.aistudio.pocketpal.shared.MiniGameEngine
+import com.aistudio.pocketpal.shared.MiniGameQuota
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetRequest
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.RoomTheme
+import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.example.data.ActivityLogEntry
+import com.example.data.EconomyState
 import com.example.data.PetGateway
 import com.example.data.PetLocalCache
 import com.example.data.PetProfile
@@ -69,6 +77,18 @@ class PetViewModel(
       initialValue = emptyList(),
     )
 
+  val economyState: StateFlow<EconomyState> = repository.observeEconomy(currentUserId)
+    .catch { error ->
+      if (error is CancellationException) throw error
+      Log.w(TAG, "Error observing economy", error)
+      emit(EconomyState())
+    }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+      initialValue = EconomyState(),
+    )
+
   val hasResetPinState: StateFlow<Boolean?> = repository.observeHasResetPin(currentUserId)
     .map<Boolean, Boolean?> { it }
     .catch { error ->
@@ -102,6 +122,12 @@ class PetViewModel(
 
   private val _evolvedTo = MutableStateFlow<EvolutionStage?>(null)
   val evolvedTo: StateFlow<EvolutionStage?> = _evolvedTo.asStateFlow()
+
+  private val _dailyCheckInReward = MutableStateFlow<DailyCheckInReward?>(null)
+  val dailyCheckInReward: StateFlow<DailyCheckInReward?> = _dailyCheckInReward.asStateFlow()
+
+  private var checkInCheckedForDay: Int = -1
+  private var isCheckingIn: Boolean = false
 
   private fun currentPets(): List<PetProfile> =
     (petsState.value as? UiState.Success)?.data.orEmpty()
@@ -147,8 +173,37 @@ class PetViewModel(
     _evolvedTo.value = null
   }
 
+  fun dismissDailyCheckIn() {
+    _dailyCheckInReward.value = null
+  }
+
+  fun checkDailyLoginReward(pet: PetProfile, localEpochDay: Int) {
+    if (isCheckingIn || checkInCheckedForDay == localEpochDay) return
+    if (pet.lastCheckInEpochDay.toInt() >= localEpochDay && pet.lastCheckInEpochDay > 0L) {
+      checkInCheckedForDay = localEpochDay
+      return
+    }
+    isCheckingIn = true
+    viewModelScope.launch {
+      val res = repository.claimDailyCheckIn(currentUserId, pet)
+      isCheckingIn = false
+      res.onSuccess { reward ->
+        checkInCheckedForDay = localEpochDay
+        if (reward != null) {
+          _dailyCheckInReward.value = reward
+          triggerBounce("+${reward.coinsAwarded} Daily")
+        }
+      }.onFailure { err ->
+        Log.w(TAG, "Daily check-in skipped: ${err.message}")
+      }
+    }
+  }
+
   fun hatchPet(name: String, species: PetSpecies) {
-    if (_isBusy.value) return
+    if (_isBusy.value) {
+      _feedbackMessage.value = "Still finishing the previous step..."
+      return
+    }
     val pets = currentPets()
     val targetSlot = _adoptingSlotId.value
       ?: nextEmptySlot(pets)
@@ -156,44 +211,64 @@ class PetViewModel(
 
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.createInitialPet(currentUserId, targetSlot, name, species)
-      _isBusy.value = false
-      res.onSuccess { assignedSlot ->
-        _adoptingSlotId.value = null
-        _selectedSlotId.value = assignedSlot
-        triggerBounce("+60 Coins")
-        _feedbackMessage.value = "Take good care of your ${species.displayName} egg!"
-      }.onFailure { err ->
-        _feedbackMessage.value = err.message ?: "Could not adopt egg"
+      try {
+        val res = repository.createInitialPet(currentUserId, targetSlot, name, species)
+        res.onSuccess { assignedSlot ->
+          _adoptingSlotId.value = null
+          _selectedSlotId.value = assignedSlot
+          triggerBounce("+60 Coins")
+          _feedbackMessage.value = "Take good care of your ${species.displayName} egg!"
+        }.onFailure { err ->
+          _feedbackMessage.value = err.message ?: "Could not adopt egg"
+        }
+      } finally {
+        _isBusy.value = false
       }
     }
   }
 
   fun completeEggHatch() {
     val pet = resolveActivePet() ?: return
-    if (pet.stage != EvolutionStage.EGG.name || _isBusy.value) return
+    if (pet.stage != EvolutionStage.EGG.name) return
+    if (_isBusy.value) {
+      _feedbackMessage.value = "Finishing hatch..."
+      return
+    }
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.completeEggHatch(currentUserId, pet)
-      _isBusy.value = false
-      res.onSuccess {
-        triggerBounce("Hatched!")
-        _feedbackMessage.value = "${pet.name} hatched!"
-      }.onFailure { err ->
-        _feedbackMessage.value = err.message ?: "Could not finish hatching"
+      try {
+        val res = repository.completeEggHatch(currentUserId, pet)
+        res.onSuccess {
+          triggerBounce("Hatched!")
+          _feedbackMessage.value = "${pet.name} hatched!"
+        }.onFailure { err ->
+          _feedbackMessage.value = err.message ?: "Could not finish hatching"
+        }
+      } finally {
+        _isBusy.value = false
       }
     }
   }
 
-  fun performCare(action: PetCareAction) {
-    val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
+  fun ensureEconomyFresh(pets: List<PetProfile>) {
     viewModelScope.launch {
-      _isBusy.value = true
-      val res = repository.performCareAction(currentUserId, pet, action)
-      _isBusy.value = false
-      res.onSuccess { outcome ->
-        triggerBounce(action.label)
+      repository.ensureEconomyFresh(currentUserId, pets)
+    }
+  }
+
+  fun performCare(action: PetCareAction, activeRequest: PetRequest? = null) {
+    val pet = resolveActivePet() ?: return
+    viewModelScope.launch {
+      val res = repository.performCareAction(currentUserId, pet, action, activeRequest)
+      res.onSuccess { wrapped ->
+        val outcome = wrapped.outcome
+        val popup = if (wrapped.requestBonusCoins > 0) {
+          "${action.label} +${wrapped.requestBonusCoins}c!"
+        } else {
+          action.label
+        }
+        triggerBounce(popup)
+        wrapped.requestBonusLabel?.let { _feedbackMessage.value = it }
         if (outcome.evolvedTo != null) {
           _evolvedTo.value = outcome.evolvedTo
         }
@@ -203,15 +278,16 @@ class PetViewModel(
     }
   }
 
-  fun feedPet(food: FoodItem) {
+  fun feedPet(food: FoodItem, activeRequest: PetRequest? = null) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
     viewModelScope.launch {
-      _isBusy.value = true
-      val res = repository.feedPet(currentUserId, pet, food)
-      _isBusy.value = false
-      res.onSuccess { outcome ->
-        triggerBounce("${food.name}!")
+      val res = repository.feedPet(currentUserId, pet, food, activeRequest)
+      res.onSuccess { wrapped ->
+        val outcome = wrapped.outcome
+        val costTag = if (food.priceCoins > 0) " -${food.priceCoins}c" else ""
+        val bonusTag = if (wrapped.requestBonusCoins > 0) " +${wrapped.requestBonusCoins}c!" else ""
+        triggerBounce("${food.name}!$costTag$bonusTag")
+        wrapped.requestBonusLabel?.let { _feedbackMessage.value = it }
         if (outcome.evolvedTo != null) {
           _evolvedTo.value = outcome.evolvedTo
         }
@@ -221,14 +297,39 @@ class PetViewModel(
     }
   }
 
-  fun recordMiniGameReward(gameName: String, coinsEarned: Int) {
+  fun recordMiniGameReward(
+    gameName: String,
+    coinsEarned: Int,
+    engine: MiniGameEngine = MiniGameEngine.CATCHER,
+    score: Int = 0,
+    doubledWithAd: Boolean = false,
+    activeRequest: PetRequest? = null,
+  ) {
     val pet = resolveActivePet() ?: return
     viewModelScope.launch {
-      val res = repository.recordMiniGameReward(currentUserId, pet, gameName, coinsEarned)
-      res.onSuccess { evolved ->
-        triggerBounce("+$coinsEarned Coins")
-        _feedbackMessage.value = "$gameName complete! +$coinsEarned Coins"
-        if (evolved != null) _evolvedTo.value = evolved
+      val res = repository.recordMiniGameReward(
+        userId = currentUserId,
+        currentPet = pet,
+        gameName = gameName,
+        coinsEarned = coinsEarned,
+        engine = engine,
+        score = score,
+        doubledWithAd = doubledWithAd,
+        activeRequest = activeRequest,
+      )
+      res.onSuccess { outcome ->
+        val totalBonus = outcome.requestBonusCoins
+        val bonusNote = if (totalBonus > 0) " +${totalBonus}c request bonus!" else ""
+        val adNote = if (outcome.adDoubled) " (2x ad!)" else ""
+        if (outcome.coinsAwarded > 0) {
+          triggerBounce("+${outcome.coinsAwarded + totalBonus} Coins")
+          _feedbackMessage.value = "$gameName complete! +${outcome.coinsAwarded}c$adNote$bonusNote (${outcome.remainingPaidPlays}/${MiniGameQuota.MAX_PAID_PLAYS_PER_HOUR} left)"
+        } else {
+          val waitLabel = MiniGameQuota.formatCooldown(outcome.cooldownMillis)
+          triggerBounce(if (totalBonus > 0) "+${totalBonus}c Request!" else "Fun Run!")
+          _feedbackMessage.value = "$gameName complete!$bonusNote Coin rewards reset in $waitLabel."
+        }
+        if (outcome.evolvedTo != null) _evolvedTo.value = outcome.evolvedTo
       }.onFailure { err ->
         _feedbackMessage.value = err.message ?: "Could not save mini-game reward"
       }
@@ -239,22 +340,82 @@ class PetViewModel(
     val pet = resolveActivePet() ?: return
     viewModelScope.launch {
       val res = repository.grantRewardedAdBonus(currentUserId, pet)
-      res.onSuccess {
-        triggerBounce("+25 Coins  +Treat")
-        _feedbackMessage.value = "Sponsor Treat Box opened! +25 Coins"
+      res.onSuccess { quota ->
+        triggerBounce("+${EconomyConfig.SHOP_AD_COINS_REWARD} Coins")
+        _feedbackMessage.value = "Sponsor box opened! +${EconomyConfig.SHOP_AD_COINS_REWARD} Coins (${quota.remainingClaimsToday}/${EconomyConfig.AD_COIN_DAILY_LIMIT} left today)"
       }.onFailure { err ->
         _feedbackMessage.value = err.message ?: "Unable to credit reward"
       }
     }
   }
 
-  fun buyOrEquipAccessory(item: AccessoryItem) {
+  fun claimGoal(goalId: String) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
+    viewModelScope.launch {
+      val res = repository.claimGoal(currentUserId, pet, goalId)
+      res.onSuccess { claimed ->
+        triggerBounce("+${claimed.rewardCoins} Goal!")
+        _feedbackMessage.value = "Claimed \"${claimed.title}\" for +${claimed.rewardCoins} Coins!"
+      }.onFailure { err ->
+        _feedbackMessage.value = err.message ?: "Could not claim goal"
+      }
+    }
+  }
+
+  fun retirePetToAlbum(
+    pet: PetProfile,
+    keepAccessory: Boolean,
+    onDone: () -> Unit = {},
+  ) {
+    if (_isBusy.value) {
+      _feedbackMessage.value = "Still finishing the previous action..."
+      return
+    }
+    val allPets = currentPets()
+    val slotId = PetLocalCache.normalizeSlotId(pet.docId)
     viewModelScope.launch {
       _isBusy.value = true
+      try {
+        val res = repository.retirePetToAlbum(currentUserId, pet, allPets, keepAccessory)
+        res.onSuccess { msg ->
+          val remaining = allPets.filter { PetLocalCache.normalizeSlotId(it.docId) != slotId }
+          _adoptingSlotId.value = null
+          _selectedSlotId.value = remaining.firstOrNull()?.let {
+            PetLocalCache.normalizeSlotId(it.docId)
+          } ?: PetSnapshot.PET_SLOT_IDS.first()
+          triggerBounce("+${EconomyConfig.RETIRE_BONUS_COINS}c Retired!")
+          _feedbackMessage.value = msg
+          onDone()
+        }.onFailure { err ->
+          _feedbackMessage.value = err.message ?: "Could not retire pet"
+        }
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun hireSitter(
+    method: SitterHireMethod,
+    onSuccess: (CareActionOutcome) -> Unit = {},
+  ) {
+    val pet = resolveActivePet() ?: return
+    viewModelScope.launch {
+      val res = repository.hireSitter(currentUserId, pet, method)
+      res.onSuccess { outcome ->
+        triggerBounce("Sitter 3h!")
+        _feedbackMessage.value = "Sitter hired for ${pet.name}! Covered for 3 hours."
+        onSuccess(outcome)
+      }.onFailure { err ->
+        _feedbackMessage.value = err.message ?: "Could not hire a sitter"
+      }
+    }
+  }
+
+  fun buyOrEquipAccessory(item: AccessoryItem) {
+    val pet = resolveActivePet() ?: return
+    viewModelScope.launch {
       val res = repository.buyOrEquipAccessory(currentUserId, pet, item)
-      _isBusy.value = false
       res.onSuccess { msg ->
         _feedbackMessage.value = msg
       }.onFailure { err ->
@@ -265,11 +426,8 @@ class PetViewModel(
 
   fun buyOrEquipTheme(theme: RoomTheme) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
     viewModelScope.launch {
-      _isBusy.value = true
       val res = repository.buyOrEquipTheme(currentUserId, pet, theme)
-      _isBusy.value = false
       res.onSuccess { msg ->
         _feedbackMessage.value = msg
       }.onFailure { err ->
@@ -280,12 +438,9 @@ class PetViewModel(
 
   fun renamePet(newName: String) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
     val slotId = PetLocalCache.normalizeSlotId(pet.docId)
     viewModelScope.launch {
-      _isBusy.value = true
       val res = repository.renamePet(currentUserId, slotId, newName)
-      _isBusy.value = false
       res.onSuccess {
         _feedbackMessage.value = "Renamed to ${newName.trim().take(20)}!"
       }.onFailure { err ->
@@ -296,11 +451,9 @@ class PetViewModel(
 
   fun setPetSickForTesting(sick: Boolean) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value || pet.stage == EvolutionStage.EGG.name) return
+    if (pet.stage == EvolutionStage.EGG.name) return
     viewModelScope.launch {
-      _isBusy.value = true
       val res = repository.setPetSickForTesting(currentUserId, pet, sick)
-      _isBusy.value = false
       res.onSuccess {
         triggerBounce(if (sick) "Sick!" else "Cured!")
         _feedbackMessage.value = if (sick) {
@@ -318,16 +471,22 @@ class PetViewModel(
     pin: String,
     onComplete: () -> Unit = {},
   ) {
-    if (_isBusy.value) return
+    if (_isBusy.value) {
+      _feedbackMessage.value = "Still saving, please wait..."
+      return
+    }
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.saveResetPin(currentUserId, pin)
-      _isBusy.value = false
-      res.onSuccess {
-        _feedbackMessage.value = "Secret reset PIN saved!"
-        onComplete()
-      }.onFailure { err ->
-        _feedbackMessage.value = err.message ?: "Could not save secret PIN"
+      try {
+        val res = repository.saveResetPin(currentUserId, pin)
+        res.onSuccess {
+          _feedbackMessage.value = "Secret reset PIN saved!"
+          onComplete()
+        }.onFailure { err ->
+          _feedbackMessage.value = err.message ?: "Could not save secret PIN"
+        }
+      } finally {
+        _isBusy.value = false
       }
     }
   }
@@ -337,24 +496,30 @@ class PetViewModel(
     onResult: (String?) -> Unit,
   ) {
     val pet = resolveActivePet() ?: return
-    if (_isBusy.value) return
+    if (_isBusy.value) {
+      onResult("Still processing the previous action. Please wait a moment.")
+      return
+    }
     val slotId = PetLocalCache.normalizeSlotId(pet.docId)
     viewModelScope.launch {
       _isBusy.value = true
-      val res = repository.resetPetWithPin(currentUserId, slotId, pin)
-      _isBusy.value = false
-      res.onSuccess {
-        val remaining = currentPets().filter {
-          PetLocalCache.normalizeSlotId(it.docId) != slotId
+      try {
+        val res = repository.resetPetWithPin(currentUserId, slotId, pin)
+        res.onSuccess {
+          val remaining = currentPets().filter {
+            PetLocalCache.normalizeSlotId(it.docId) != slotId
+          }
+          _adoptingSlotId.value = null
+          _selectedSlotId.value = remaining.firstOrNull()?.let {
+            PetLocalCache.normalizeSlotId(it.docId)
+          } ?: PetSnapshot.PET_SLOT_IDS.first()
+          _feedbackMessage.value = "${pet.name} reset! Slot is ready for a new PocketPal."
+          onResult(null)
+        }.onFailure { err ->
+          onResult(err.message ?: "Could not reset pet")
         }
-        _adoptingSlotId.value = null
-        _selectedSlotId.value = remaining.firstOrNull()?.let {
-          PetLocalCache.normalizeSlotId(it.docId)
-        } ?: PetSnapshot.PET_SLOT_IDS.first()
-        _feedbackMessage.value = "${pet.name} reset! Slot is ready for a new PocketPal."
-        onResult(null)
-      }.onFailure { err ->
-        onResult(err.message ?: "Could not reset pet")
+      } finally {
+        _isBusy.value = false
       }
     }
   }

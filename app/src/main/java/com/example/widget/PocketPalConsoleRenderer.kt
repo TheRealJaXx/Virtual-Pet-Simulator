@@ -701,30 +701,37 @@ object PocketPalConsoleRenderer {
       for (c in 0 until cols) {
         val ch = rowStr[c]
         if (ch == '.') continue
-        val monoColor = when (ch) {
-          'O' -> pal.ink
-          'E' -> if (sleeping) pal.midDark else pal.ink
-          'I' -> if (sleeping) pal.midLight else pal.lightest
-          else -> {
-            val argb = PixelSpriteAtlas.resolvePixelArgb(
-              ch = ch,
-              palette = species?.defaultPalette ?: com.aistudio.pocketpal.shared.SpeciesPalette.SAGE_MOSS,
-              sleeping = sleeping,
-              accessoryColor = 0xFF333333L,
-              species = species,
-            )
-            if (argb == null) {
-              pal.midLight
-            } else {
-              val rr = ((argb ushr 16) and 0xFFL).toInt()
-              val gg = ((argb ushr 8) and 0xFFL).toInt()
-              val bb = (argb and 0xFFL).toInt()
-              val lum = (0.299f * rr + 0.587f * gg + 0.114f * bb)
-              when {
-                lum < 72f -> pal.ink
-                lum < 138f -> pal.midDark
-                lum < 210f -> pal.midLight
-                else -> pal.lightest
+        val monoColor = if (sleeping && species != null) {
+          val isEdge = r == 0 || r == rows - 1 || c == 0 || c == cols - 1 ||
+            grid[r - 1][c] == '.' || grid[r + 1][c] == '.' ||
+            rowStr[c - 1] == '.' || rowStr[c + 1] == '.'
+          if (isEdge) pal.midDark else pal.shadow
+        } else {
+          when (ch) {
+            'O' -> pal.ink
+            'E' -> if (sleeping) pal.midDark else pal.ink
+            'I' -> if (sleeping) pal.midLight else pal.lightest
+            else -> {
+              val argb = PixelSpriteAtlas.resolvePixelArgb(
+                ch = ch,
+                palette = species?.defaultPalette ?: com.aistudio.pocketpal.shared.SpeciesPalette.SAGE_MOSS,
+                sleeping = sleeping,
+                accessoryColor = 0xFF333333L,
+                species = species,
+              )
+              if (argb == null) {
+                pal.midLight
+              } else {
+                val rr = ((argb ushr 16) and 0xFFL).toInt()
+                val gg = ((argb ushr 8) and 0xFFL).toInt()
+                val bb = (argb and 0xFFL).toInt()
+                val lum = (0.299f * rr + 0.587f * gg + 0.114f * bb)
+                when {
+                  lum < 72f -> pal.ink
+                  lum < 138f -> pal.midDark
+                  lum < 210f -> pal.midLight
+                  else -> pal.lightest
+                }
               }
             }
           }

@@ -199,6 +199,7 @@ fun HabitatScreen(
   eggStartMillis: Long,
   timeOffsetMillis: Long = 0L,
   bakedOffsetMillis: Long = 0L,
+  birthOffsetMillisMap: Map<String, Long> = emptyMap(),
   isBusy: Boolean,
   isGuestMode: Boolean = false,
   onSelectPetSlot: (String) -> Unit = {},
@@ -313,8 +314,12 @@ fun HabitatScreen(
             }
           }
           val effectiveNowMillis = nowMillis + timeOffsetMillis
-          val liveSnapshot = remember(activePet, effectiveNowMillis, bakedOffsetMillis) {
-            StatDecayEngine.applyElapsedDecay(activePet.toSnapshot(bakedOffsetMillis), effectiveNowMillis)
+          val activeBirthOffset = birthOffsetMillisMap[activeSlotId] ?: 0L
+          val liveSnapshot = remember(activePet, effectiveNowMillis, bakedOffsetMillis, activeBirthOffset) {
+            StatDecayEngine.applyElapsedDecay(
+              activePet.toSnapshot(bakedOffsetMillis, activeBirthOffset),
+              effectiveNowMillis,
+            )
           }
           ActiveTamagotchiHabitat(
             snapshot = liveSnapshot,
@@ -333,6 +338,7 @@ fun HabitatScreen(
             timeOffsetMillis = timeOffsetMillis,
             effectiveNowMillis = effectiveNowMillis,
             bakedOffsetMillis = bakedOffsetMillis,
+            birthOffsetMillisMap = birthOffsetMillisMap,
             actionBounce = actionBounce,
             floatingPopup = floatingPopup,
             isBusy = isBusy,
@@ -999,6 +1005,7 @@ private fun ActiveTamagotchiHabitat(
   timeOffsetMillis: Long,
   effectiveNowMillis: Long,
   bakedOffsetMillis: Long,
+  birthOffsetMillisMap: Map<String, Long>,
   actionBounce: Boolean,
   floatingPopup: String?,
   isBusy: Boolean,
@@ -1262,7 +1269,7 @@ private fun ActiveTamagotchiHabitat(
   val activateSelection: (TamagotchiSelection) -> Unit = { sel ->
     selectedIconIndex = usableSelections.indexOf(sel).coerceAtLeast(0)
     if (!isAnimating) {
-      val refusal = snapshot.needRefusalReason(sel)
+      val refusal = snapshot.needRefusalReason(sel, activePetRequest, effectiveNowMillis)
       if (refusal != null) {
         lcdMode = LcdMode.NoAnimation
       } else {
@@ -1301,8 +1308,9 @@ private fun ActiveTamagotchiHabitat(
 
   val startEatingFood: (FoodItem) -> Unit = { food ->
     if (!isAnimating) {
+      val matchesActiveRequest = PetRequestEngine.matchesFood(activePetRequest, food, effectiveNowMillis)
       when {
-        snapshot.hunger >= 90 -> lcdMode = LcdMode.NoAnimation
+        snapshot.hunger >= 90 && !matchesActiveRequest -> lcdMode = LcdMode.NoAnimation
         snapshot.coins < food.priceCoins -> {
           val diff = food.priceCoins - snapshot.coins
           onShowMessage("Need $diff more coin${if (diff == 1) "" else "s"} for ${food.name}! Try the free option.")
@@ -1545,6 +1553,7 @@ private fun ActiveTamagotchiHabitat(
       activeSlotId = activeSlotId,
       effectiveNowMillis = effectiveNowMillis,
       bakedOffsetMillis = bakedOffsetMillis,
+      birthOffsetMillisMap = birthOffsetMillisMap,
       onSelectSlot = onSelectPetSlot,
       onAdoptSlot = { slotId -> onStartAdoptSlot(slotId) },
     )
@@ -1660,6 +1669,24 @@ private fun ActiveTamagotchiHabitat(
             lcdMode = LcdMode.FoodItemMenu(category = cat, focusedIndex = 0)
           },
           onSelectFood = startEatingFood,
+          onTapPetRequest = { req ->
+            when (req.kind) {
+              PetRequestKind.FOOD -> {
+                selectedIconIndex = usableSelections.indexOf(TamagotchiSelection.FEEDING).coerceAtLeast(0)
+                val requestedFood = FoodCatalog.findById(req.foodId)
+                if (requestedFood != null) {
+                  val catItems = FoodCatalog.forCategory(requestedFood.category)
+                  val idx = catItems.indexOfFirst { it.id == requestedFood.id }.coerceAtLeast(0)
+                  lcdMode = LcdMode.FoodItemMenu(category = requestedFood.category, focusedIndex = idx)
+                } else {
+                  lcdMode = LcdMode.FoodCategoryMenu(focusedIndex = 0)
+                }
+              }
+              PetRequestKind.PLAY -> activateSelection(TamagotchiSelection.PLAYING)
+              PetRequestKind.EDUCATION -> activateSelection(TamagotchiSelection.EDUCATION)
+              PetRequestKind.MUSIC -> activateSelection(TamagotchiSelection.MUSIC)
+            }
+          },
           onOpenMiniGame = startMiniGame,
           onDragSnackBasket = { snackBasketX = it },
           onWatchAdForDouble = { onEarned ->
@@ -2113,6 +2140,7 @@ private fun PetSlotsBar(
   activeSlotId: String,
   effectiveNowMillis: Long,
   bakedOffsetMillis: Long,
+  birthOffsetMillisMap: Map<String, Long>,
   onSelectSlot: (String) -> Unit,
   onAdoptSlot: (String) -> Unit,
 ) {
@@ -2128,8 +2156,14 @@ private fun PetSlotsBar(
     PetSnapshot.PET_SLOT_IDS.forEachIndexed { idx, slotId ->
       val profile = petsBySlot[slotId]
       val isActive = profile != null && slotId == activeSlotId
-      val liveSnap = remember(profile, effectiveNowMillis, bakedOffsetMillis) {
-        profile?.let { StatDecayEngine.applyElapsedDecay(it.toSnapshot(bakedOffsetMillis), effectiveNowMillis) }
+      val slotBirthOffset = birthOffsetMillisMap[slotId] ?: 0L
+      val liveSnap = remember(profile, effectiveNowMillis, bakedOffsetMillis, slotBirthOffset) {
+        profile?.let {
+          StatDecayEngine.applyElapsedDecay(
+            it.toSnapshot(bakedOffsetMillis, slotBirthOffset),
+            effectiveNowMillis,
+          )
+        }
       }
       val containerColor = when {
         isActive -> MaterialTheme.colorScheme.primaryContainer
@@ -2274,6 +2308,7 @@ private fun TamagotchiLcdViewport(
   onDismissSitterExpired: () -> Unit,
   onSelectCategory: (FoodCategory) -> Unit,
   onSelectFood: (FoodItem) -> Unit,
+  onTapPetRequest: (PetRequest) -> Unit,
   onOpenMiniGame: (Int, PetMiniGameSpec) -> Unit,
   onDragSnackBasket: (Float) -> Unit,
   onWatchAdForDouble: (onEarned: () -> Unit) -> Unit,
@@ -2356,7 +2391,10 @@ private fun TamagotchiLcdViewport(
             modifier = Modifier
               .align(Alignment.TopStart)
               .padding(horizontal = 10.dp, vertical = 8.dp)
+              .clip(RoundedCornerShape(14.dp))
               .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+              .clickable { onTapPetRequest(liveRequest) }
+              .minimumInteractiveComponentSize()
               .testTag("lcd_pet_request_bubble"),
           ) {
             Row(
@@ -2560,10 +2598,16 @@ private fun TamagotchiLcdViewport(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               Box {
+                // Lights off: show only a vague dark outline silhouette of the sleeping pet
                 PixelPetSprite(
                   snapshot = snapshot,
-                  actionBounce = actionBounce,
-                  modifier = Modifier.size(sleepSpriteSize),
+                  actionBounce = false,
+                  silhouette = true,
+                  silhouetteColor = Color(0xFF1F273B),
+                  modifier = Modifier
+                    .size(sleepSpriteSize)
+                    .alpha(0.72f)
+                    .testTag("lcd_sleeping_silhouette"),
                 )
                 if (snapshot.sick) {
                   PixelSickWavyLines(
@@ -2760,6 +2804,10 @@ private fun TamagotchiLcdViewport(
             )
           }
 
+          val liveFoodReq = activePetRequest?.takeIf {
+            it.isActive(effectiveNowMillis) && it.kind == PetRequestKind.FOOD
+          }
+          val wantedFoodCategory = liveFoodReq?.let { FoodCatalog.findById(it.foodId)?.category }
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2767,6 +2815,7 @@ private fun TamagotchiLcdViewport(
           ) {
             FoodCategory.entries.forEachIndexed { idx, category ->
               val focused = idx == lcdMode.focusedIndex
+              val isWantedCat = wantedFoodCategory == category
               Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (focused) {
@@ -2778,8 +2827,12 @@ private fun TamagotchiLcdViewport(
                   .weight(1f)
                   .clip(RoundedCornerShape(16.dp))
                   .border(
-                    width = if (focused) 2.5.dp else 1.dp,
-                    color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    width = if (focused || isWantedCat) 2.5.dp else 1.dp,
+                    color = when {
+                      isWantedCat -> MaterialTheme.colorScheme.primary
+                      focused -> MaterialTheme.colorScheme.onSurface
+                      else -> MaterialTheme.colorScheme.outline
+                    },
                     shape = RoundedCornerShape(16.dp),
                   )
                   .clickable { onSelectCategory(category) }
@@ -2843,6 +2896,7 @@ private fun TamagotchiLcdViewport(
             items.forEachIndexed { idx, food ->
               val focused = idx == lcdMode.focusedIndex
               val affordable = snapshot.coins >= food.priceCoins
+              val isWanted = PetRequestEngine.matchesFood(activePetRequest, food, effectiveNowMillis)
               Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = if (focused) {
@@ -2855,8 +2909,12 @@ private fun TamagotchiLcdViewport(
                   .alpha(if (affordable) 1f else 0.58f)
                   .clip(RoundedCornerShape(12.dp))
                   .border(
-                    width = if (focused) 2.5.dp else 1.dp,
-                    color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    width = if (focused || isWanted) 2.5.dp else 1.dp,
+                    color = when {
+                      isWanted -> MaterialTheme.colorScheme.primary
+                      focused -> MaterialTheme.colorScheme.onSurface
+                      else -> MaterialTheme.colorScheme.outline
+                    },
                     shape = RoundedCornerShape(12.dp),
                   )
                   .clickable { onSelectFood(food) }
@@ -2890,26 +2948,30 @@ private fun TamagotchiLcdViewport(
                   )
                   Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = if (food.priceCoins == 0) {
-                      MaterialTheme.colorScheme.secondaryContainer
-                    } else if (affordable) {
-                      MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                      MaterialTheme.colorScheme.errorContainer
+                    color = when {
+                      isWanted -> MaterialTheme.colorScheme.primary
+                      food.priceCoins == 0 -> MaterialTheme.colorScheme.secondaryContainer
+                      affordable -> MaterialTheme.colorScheme.tertiaryContainer
+                      else -> MaterialTheme.colorScheme.errorContainer
                     },
                   ) {
                     Text(
-                      text = if (food.priceCoins == 0) "FREE" else "${food.priceCoins}c",
+                      text = when {
+                        isWanted && food.priceCoins == 0 -> "WANT • FREE"
+                        isWanted -> "WANT • ${food.priceCoins}c"
+                        food.priceCoins == 0 -> "FREE"
+                        else -> "${food.priceCoins}c"
+                      },
                       style = MaterialTheme.typography.labelSmall,
                       fontWeight = FontWeight.Bold,
-                      color = if (food.priceCoins == 0) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                      } else if (affordable) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                      } else {
-                        MaterialTheme.colorScheme.onErrorContainer
+                      color = when {
+                        isWanted -> MaterialTheme.colorScheme.onPrimary
+                        food.priceCoins == 0 -> MaterialTheme.colorScheme.onSecondaryContainer
+                        affordable -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onErrorContainer
                       },
-                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                      maxLines = 1,
+                      modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                   }
                 }

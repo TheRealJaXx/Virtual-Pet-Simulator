@@ -46,7 +46,8 @@ class LocalPetGateway(
   private suspend fun toLiveSnapshot(profile: PetProfile, bakedOffset: Long): PetSnapshot {
     val slot = PetLocalCache.normalizeSlotId(profile.docId)
     val decay = localCache.readUnconsumedDecay(slot)
-    return profile.toSnapshot(bakedOffset).copy(
+    val birthOffset = localCache.readBirthOffsetMillis(slot)
+    return profile.toSnapshot(bakedOffset, birthOffset).copy(
       unconsumedHungerMs = decay.hungerMs,
       unconsumedHygieneMs = decay.hygieneMs,
       unconsumedHappinessMs = decay.happinessMs,
@@ -129,7 +130,8 @@ class LocalPetGateway(
     if (existingPets.isEmpty()) {
       localCache.resetTimeOffset()
     }
-    val virtualNow = localCache.currentVirtualTimeMillis()
+    val currentTimeOffset = localCache.readTimeOffsetMillis()
+    val virtualNow = System.currentTimeMillis() + currentTimeOffset
     val nowMillis = System.currentTimeMillis()
     val now = Timestamp(Date(nowMillis))
     val economy = localCache.readEconomyState()
@@ -155,7 +157,7 @@ class LocalPetGateway(
       poopPresent = false,
       poopCount = 0L,
       poopCreatedAtMillis = 0L,
-      lastPoopAtMillis = nowMillis,
+      lastPoopAtMillis = virtualNow,
       lowHungerSinceMillis = 0L,
       sick = false,
       sickDosesRemaining = 0L,
@@ -168,6 +170,7 @@ class LocalPetGateway(
       createdAt = now,
       updatedAt = now,
     )
+    localCache.setBirthOffsetMillis(targetSlot, currentTimeOffset)
     localCache.setEggStartMillis(targetSlot, virtualNow)
     localCache.clearUnconsumedDecay(targetSlot)
     saveAndSync(profile)
@@ -195,8 +198,9 @@ class LocalPetGateway(
     val slotId = PetLocalCache.normalizeSlotId(currentPet.docId)
     val virtualNow = localCache.currentVirtualTimeMillis()
     val bakedOffset = localCache.readBakedOffsetMillis()
+    val birthOffset = localCache.readBirthOffsetMillis(slotId)
     val outcome = StatDecayEngine.completeEggHatch(
-      snapshot = currentPet.toSnapshot(bakedOffset),
+      snapshot = currentPet.toSnapshot(bakedOffset, birthOffset),
       nowMillis = virtualNow,
     )
     val s = outcome.updated

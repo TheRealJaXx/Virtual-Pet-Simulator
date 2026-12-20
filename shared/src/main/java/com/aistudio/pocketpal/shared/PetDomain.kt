@@ -495,7 +495,11 @@ data class PetSnapshot(
 
   fun ageYears(nowMillis: Long = System.currentTimeMillis()): Int = ageDays(nowMillis)
 
-  fun needRefusalReason(selection: TamagotchiSelection): String? {
+  fun needRefusalReason(
+    selection: TamagotchiSelection,
+    activeRequest: PetRequest? = null,
+    nowMillis: Long = 0L,
+  ): String? {
     if (stage == EvolutionStage.EGG &&
       selection != TamagotchiSelection.SHOP &&
       selection != TamagotchiSelection.STATS
@@ -510,12 +514,25 @@ data class PetSnapshot(
     ) {
       return "$name is sleeping!"
     }
+    val liveRequest = activeRequest?.takeIf { nowMillis <= 0L || it.isActive(nowMillis) }
     return when (selection) {
-      TamagotchiSelection.FEEDING -> if (hunger >= 90) "$name isn't hungry!" else null
+      TamagotchiSelection.FEEDING -> when {
+        liveRequest?.kind == PetRequestKind.FOOD -> null
+        hunger >= 90 -> "$name isn't hungry!"
+        else -> null
+      }
       TamagotchiSelection.CLEANUP -> if (!poopPresent) "No poop to clean!" else null
       TamagotchiSelection.HEALTH -> if (!sick) "$name isn't sick!" else null
-      TamagotchiSelection.EDUCATION -> if (education >= 95) "$name studied enough!" else null
-      TamagotchiSelection.MUSIC -> if (music >= 95) "$name had enough music!" else null
+      TamagotchiSelection.EDUCATION -> when {
+        liveRequest?.kind == PetRequestKind.EDUCATION -> null
+        education >= 95 -> "$name studied enough!"
+        else -> null
+      }
+      TamagotchiSelection.MUSIC -> when {
+        liveRequest?.kind == PetRequestKind.MUSIC -> null
+        music >= 95 -> "$name had enough music!"
+        else -> null
+      }
       TamagotchiSelection.LIGHT,
       TamagotchiSelection.PLAYING,
       TamagotchiSelection.SHOP,

@@ -214,6 +214,7 @@ private fun MainShell(
   val eggStartMillisMap by localCache.eggStartMillisMapFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
   val timeOffsetMillis by localCache.timeOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
   val bakedOffsetMillis by localCache.bakedOffsetMillisFlow.collectAsStateWithLifecycle(initialValue = 0L)
+  val birthOffsetMillisMap by localCache.birthOffsetMillisMapFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
   val notificationsEnabled by localCache.notificationsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
   val miniGamePlaysMap by localCache.miniGamePlayTimestampsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
   val petRequestsMap by localCache.petRequestsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -454,15 +455,18 @@ private fun MainShell(
               eggStartMillis = activeEggStartMillis,
               timeOffsetMillis = timeOffsetMillis,
               bakedOffsetMillis = bakedOffsetMillis,
+              birthOffsetMillisMap = birthOffsetMillisMap,
               isBusy = isBusy,
               isGuestMode = isGuestMode,
               onSelectPetSlot = { slotId ->
                 petViewModel.selectPetSlot(slotId)
-                val targetPet = pets.firstOrNull { PetLocalCache.normalizeSlotId(it.docId) == PetLocalCache.normalizeSlotId(slotId) }
+                val normalized = PetLocalCache.normalizeSlotId(slotId)
+                val targetPet = pets.firstOrNull { PetLocalCache.normalizeSlotId(it.docId) == normalized }
                 scope.launch {
                   localCache.setActiveSlotId(slotId)
                   if (targetPet != null) {
-                    localCache.saveSnapshot(targetPet.toSnapshot(bakedOffsetMillis))
+                    val birthOffset = birthOffsetMillisMap[normalized] ?: localCache.readBirthOffsetMillis(normalized)
+                    localCache.saveSnapshot(targetPet.toSnapshot(bakedOffsetMillis, birthOffset))
                   }
                   com.example.widget.PocketPalWidgetUpdater.refreshAllAsync(context)
                 }

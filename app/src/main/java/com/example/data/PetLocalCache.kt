@@ -86,6 +86,25 @@ class PetLocalCache(private val context: Context) {
   private fun eggStartKey(slotId: String): Preferences.Key<Long> =
     longPreferencesKey("pet_egg_start_millis_${normalizeSlotId(slotId)}")
 
+  private fun birthOffsetKey(slotId: String): Preferences.Key<Long> =
+    longPreferencesKey("pet_birth_offset_millis_${normalizeSlotId(slotId)}")
+
+  val birthOffsetMillisMapFlow: Flow<Map<String, Long>> = context.petCacheStore.data.map { prefs ->
+    PetSnapshot.PET_SLOT_IDS.associateWith { slotId ->
+      (prefs[birthOffsetKey(slotId)] ?: 0L).coerceAtLeast(0L)
+    }
+  }
+
+  suspend fun readBirthOffsetMillis(slotId: String): Long =
+    (context.petCacheStore.data.first()[birthOffsetKey(slotId)] ?: 0L).coerceAtLeast(0L)
+
+  suspend fun setBirthOffsetMillis(slotId: String, offsetMillis: Long) {
+    val key = birthOffsetKey(slotId)
+    context.petCacheStore.edit { prefs ->
+      prefs[key] = offsetMillis.coerceAtLeast(0L)
+    }
+  }
+
   val nightLampFlow: Flow<Boolean> = context.petCacheStore.data.map { prefs ->
     prefs[Keys.NIGHT_LAMP] ?: false
   }
@@ -455,6 +474,9 @@ class PetLocalCache(private val context: Context) {
     context.petCacheStore.edit { prefs ->
       prefs[Keys.DEV_TIME_OFFSET_MILLIS] = 0L
       prefs[Keys.DEV_BAKED_OFFSET_MILLIS] = 0L
+      for (slotId in PetSnapshot.PET_SLOT_IDS) {
+        prefs[birthOffsetKey(slotId)] = 0L
+      }
     }
   }
 
@@ -541,6 +563,7 @@ class PetLocalCache(private val context: Context) {
       prefs[Keys.PET_SLOTS_JSON] = encodeSlotMap(currentMap)
       prefs[Keys.HAS_PET] = currentMap.isNotEmpty()
       prefs[eggStartKey(cleanSlot)] = 0L
+      prefs[birthOffsetKey(cleanSlot)] = 0L
       if (cleanSlot == PetSnapshot.PET_SLOT_IDS.first()) {
         prefs[Keys.EGG_START_MILLIS] = 0L
       }
@@ -631,8 +654,12 @@ class PetLocalCache(private val context: Context) {
 
   suspend fun readSnapshotOrNull(): PetSnapshot? {
     val prefs = context.petCacheStore.data.first()
-    return prefs.toOrderedProfiles().firstOrNull()?.toSnapshot()
-      ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
+    val first = prefs.toOrderedProfiles().firstOrNull()
+    if (first != null) {
+      val birthOffset = (prefs[birthOffsetKey(first.docId)] ?: 0L).coerceAtLeast(0L)
+      return first.toSnapshot(birthOffsetMillis = birthOffset)
+    }
+    return if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
   }
 
   suspend fun readActiveSnapshotWithSlot(): Pair<String, PetSnapshot>? {
@@ -643,7 +670,8 @@ class PetLocalCache(private val context: Context) {
       val chosen = ordered.firstOrNull { normalizeSlotId(it.docId) == activeSlot } ?: ordered.first()
       val chosenSlot = normalizeSlotId(chosen.docId)
       val decay = readUnconsumedDecay(chosenSlot)
-      return chosenSlot to chosen.toSnapshot().copy(
+      val birthOffset = (prefs[birthOffsetKey(chosenSlot)] ?: 0L).coerceAtLeast(0L)
+      return chosenSlot to chosen.toSnapshot(birthOffsetMillis = birthOffset).copy(
         unconsumedHungerMs = decay.hungerMs,
         unconsumedHygieneMs = decay.hygieneMs,
         unconsumedHappinessMs = decay.happinessMs,
@@ -663,15 +691,21 @@ class PetLocalCache(private val context: Context) {
   }
 
   fun observeSnapshot(): Flow<PetSnapshot?> = context.petCacheStore.data.map { prefs ->
-    prefs.toOrderedProfiles().firstOrNull()?.toSnapshot()
-      ?: if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
+    val first = prefs.toOrderedProfiles().firstOrNull()
+    if (first != null) {
+      val birthOffset = (prefs[birthOffsetKey(first.docId)] ?: 0L).coerceAtLeast(0L)
+      first.toSnapshot(birthOffsetMillis = birthOffset)
+    } else {
+      if (prefs[Keys.HAS_PET] == true) prefs.toLegacySnapshot() else null
+    }
   }
 
   private fun writePrimarySummaryKeys(
     prefs: androidx.datastore.preferences.core.MutablePreferences,
     profile: PetProfile,
   ) {
-    val snap = profile.toSnapshot()
+    val birthOffset = (prefs[birthOffsetKey(profile.docId)] ?: 0L).coerceAtLeast(0L)
+    val snap = profile.toSnapshot(birthOffsetMillis = birthOffset)
     prefs[Keys.NAME] = snap.name
     prefs[Keys.SPECIES] = snap.species.name
     prefs[Keys.PALETTE] = snap.speciesPalette.name
@@ -702,7 +736,7 @@ class PetLocalCache(private val context: Context) {
     prefs[Keys.SITTER_UNTIL_MILLIS] = snap.sitterUntilMillis
     prefs[Keys.SITTER_HIRES_TODAY] = snap.sitterHiresToday
     prefs[Keys.SITTER_HIRE_EPOCH_DAY] = snap.sitterHireEpochDay
-    prefs[Keys.CREATED_AT] = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    prefs[Keys.CREATED_AT] = snap.createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
     prefs[Keys.UPDATED_AT] = snap.updatedAtMillis
   }
 

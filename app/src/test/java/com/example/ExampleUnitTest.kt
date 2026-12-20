@@ -27,7 +27,9 @@ import com.aistudio.pocketpal.shared.RoomThemeCatalog
 import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.TamagotchiSelection
+import com.example.data.PetProfile
 import com.example.notifications.PetNotificationPolicy
+import com.google.firebase.Timestamp
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -831,14 +833,20 @@ class ExampleUnitTest {
     assertEquals(40, StatDecayEngine.applyElapsedDecay(adult, start + 10L * hour).hunger)
     assertTrue(StatDecayEngine.applyElapsedDecay(adult, start + (10L * hour) + 10L * BalanceConfig.MILLIS_PER_MINUTE).hunger < 40)
 
-    // Food snacks/drinks fall in ~25..35 base range and restore ~100 within ~2-3 snacks.
-    for (food in FoodCatalog.items) {
-      assertTrue("Food ${food.id} hungerGain ${food.hungerGain} should be 25..35", food.hungerGain in 25..35)
+    // Free foods intentionally restore far less hunger than paid snacks/drinks.
+    val freeFoods = FoodCatalog.items.filter { it.priceCoins == 0 }
+    val paidFoods = FoodCatalog.items.filter { it.priceCoins > 0 }
+    assertTrue(freeFoods.isNotEmpty() && paidFoods.isNotEmpty())
+    for (food in freeFoods) {
+      assertTrue("Free food ${food.id} hungerGain ${food.hungerGain} should be <= 12", food.hungerGain <= 12)
+    }
+    for (food in paidFoods) {
+      assertTrue("Paid food ${food.id} hungerGain ${food.hungerGain} should be 28..42", food.hungerGain in 28..42)
     }
   }
 
   @Test
-  fun sleepingHungerDecayIsTwentyFivePercentOfAwakeRate() {
+  fun sleepingHungerDecayIsSixtyPercentOfAwakeRate() {
     val start = 60_000_000_000L
     val fourHours = 4L * BalanceConfig.MILLIS_PER_HOUR
 
@@ -856,8 +864,12 @@ class ExampleUnitTest {
     val sleepDrop = 100 - StatDecayEngine.applyElapsedDecay(sleepingBaby, start + fourHours).hunger
 
     assertEquals(40, awakeDrop)
-    assertEquals(10, sleepDrop)
-    assertEquals(0.25, sleepDrop.toDouble() / awakeDrop.toDouble(), 0.001)
+    assertEquals(24, sleepDrop)
+    assertEquals(
+      BalanceConfig.SLEEP_HUNGER_DECAY_MULTIPLIER,
+      sleepDrop.toDouble() / awakeDrop.toDouble(),
+      0.001,
+    )
   }
 
   @Test
@@ -952,6 +964,121 @@ class ExampleUnitTest {
     assertEquals(
       com.example.widget.WidgetMenuOption.LIGHT,
       com.example.widget.WidgetMenuOption.fromIndex(7),
+    )
+  }
+
+  @Test
+  fun newlyAdoptedSecondPetStaysAgeZeroUnderTimeWarp() {
+    val realNow = 1_750_000_000_000L
+    val tenDaysMillis = 10L * BalanceConfig.MILLIS_PER_DAY
+    val virtualNow = realNow + tenDaysMillis
+
+    val firstPetProfile = PetProfile(
+      docId = "slot_1",
+      name = "Mochi",
+      stage = EvolutionStage.ADULT.name,
+      createdAt = Timestamp(java.util.Date(realNow)),
+      updatedAt = Timestamp(java.util.Date(realNow)),
+    )
+    val secondPetProfile = PetProfile(
+      docId = "slot_2",
+      name = "Pip",
+      stage = EvolutionStage.BABY.name,
+      createdAt = Timestamp(java.util.Date(realNow)),
+      updatedAt = Timestamp(java.util.Date(realNow)),
+    )
+
+    // Pet #1 was born before the time warp (birthOffsetMillis = 0).
+    val firstSnapshot = firstPetProfile.toSnapshot(bakedOffsetMillis = 0L, birthOffsetMillis = 0L)
+    // Pet #2 was adopted during the +10d time warp (birthOffsetMillis = tenDaysMillis).
+    val secondSnapshot = secondPetProfile.toSnapshot(bakedOffsetMillis = 0L, birthOffsetMillis = tenDaysMillis)
+
+    assertEquals(10, firstSnapshot.ageDays(virtualNow))
+    assertEquals(0, secondSnapshot.ageDays(virtualNow))
+  }
+
+  @Test
+  fun freeFoodItemsFillMuchSlowerThanPaidItems() {
+    val start = 80_000_000_000L
+    val hungryAdult = PetSnapshot(
+      stage = EvolutionStage.ADULT,
+      hunger = 0,
+      coins = 50,
+      createdAtMillis = start,
+      updatedAtMillis = start,
+    )
+
+    val cracker = FoodCatalog.findById("plain_cracker")!!
+    val water = FoodCatalog.findById("plain_water")!!
+    val chicken = FoodCatalog.findById("chicken")!!
+    val warmMilk = FoodCatalog.findById("warm_milk")!!
+
+    val crackerGain = StatDecayEngine.applyFoodItem(hungryAdult, cracker, start + 1_000L).updated.hunger
+    val waterGain = StatDecayEngine.applyFoodItem(hungryAdult, water, start + 1_000L).updated.hunger
+    val chickenGain = StatDecayEngine.applyFoodItem(hungryAdult, chicken, start + 1_000L).updated.hunger
+    val milkGain = StatDecayEngine.applyFoodItem(hungryAdult, warmMilk, start + 1_000L).updated.hunger
+
+    assertTrue("Cracker ($crackerGain) must fill less than half of chicken ($chickenGain)", crackerGain * 2 < chickenGain)
+    assertTrue("Water ($waterGain) must fill less than half of warm milk ($milkGain)", waterGain * 2 < milkGain)
+  }
+
+  @Test
+  fun activePetRequestUnlocksMenuEvenWhenStatIsFull() {
+    val now = 90_000_000_000L
+    val fullPet = PetSnapshot(
+      stage = EvolutionStage.ADULT,
+      hunger = 100,
+      hygiene = 100,
+      energy = 100,
+      happiness = 100,
+      health = 100,
+      education = 100,
+      music = 100,
+      poopCount = 0,
+      sick = false,
+      sleeping = false,
+      createdAtMillis = now,
+      updatedAtMillis = now,
+    )
+
+    val foodRequest = PetRequest(
+      id = "req_food",
+      kind = PetRequestKind.FOOD,
+      foodId = "berry_juice",
+      createdAtMillis = now,
+      expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS,
+    )
+    val studyRequest = PetRequest(
+      id = "req_study",
+      kind = PetRequestKind.EDUCATION,
+      createdAtMillis = now,
+      expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS,
+    )
+    val musicRequest = PetRequest(
+      id = "req_music",
+      kind = PetRequestKind.MUSIC,
+      createdAtMillis = now,
+      expiresAtMillis = now + EconomyConfig.REQUEST_DURATION_MILLIS,
+    )
+
+    // Without a request, full stats block access.
+    assertNotNull(fullPet.needRefusalReason(TamagotchiSelection.FEEDING))
+    assertNotNull(fullPet.needRefusalReason(TamagotchiSelection.EDUCATION))
+    assertNotNull(fullPet.needRefusalReason(TamagotchiSelection.MUSIC))
+
+    // With an active matching request, access is allowed even when completely full.
+    assertNull(fullPet.needRefusalReason(TamagotchiSelection.FEEDING, foodRequest, now + 5_000L))
+    assertNotNull(fullPet.needRefusalReason(TamagotchiSelection.EDUCATION, foodRequest, now + 5_000L))
+    assertNull(fullPet.needRefusalReason(TamagotchiSelection.EDUCATION, studyRequest, now + 5_000L))
+    assertNull(fullPet.needRefusalReason(TamagotchiSelection.MUSIC, musicRequest, now + 5_000L))
+
+    // Once the request expires, normal full-stat refusal applies again.
+    assertNotNull(
+      fullPet.needRefusalReason(
+        TamagotchiSelection.FEEDING,
+        foodRequest,
+        now + EconomyConfig.REQUEST_DURATION_MILLIS,
+      ),
     )
   }
 }

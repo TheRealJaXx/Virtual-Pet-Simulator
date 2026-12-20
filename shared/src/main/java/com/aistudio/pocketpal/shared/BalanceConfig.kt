@@ -14,7 +14,7 @@ object BalanceConfig {
   const val HUNGER_DECAY_BABY_PER_HOUR = 10.0f
   const val HUNGER_DECAY_TEEN_PER_HOUR = 8.0f
   const val HUNGER_DECAY_ADULT_PER_HOUR = 6.0f
-  const val SLEEP_HUNGER_DECAY_MULTIPLIER = 0.25
+  const val SLEEP_HUNGER_DECAY_MULTIPLIER = 0.60
 
   // Other stat decay / recovery rates per hour
   const val HYGIENE_DECAY_PER_HOUR = 2.5
@@ -30,15 +30,15 @@ object BalanceConfig {
   const val MIN_HAPPINESS = 15
   const val MIN_ENERGY = 10
 
-  // Food hunger gains (base before stage scaling) — ~25–35 so 2–3 snacks restore toward 100
-  const val FOOD_HUNGER_PLAIN_CRACKER = 26
-  const val FOOD_HUNGER_CHICKEN = 35
-  const val FOOD_HUNGER_RICE_BALL = 32
-  const val FOOD_HUNGER_BERRY_TART = 28
-  const val FOOD_HUNGER_PLAIN_WATER = 25
-  const val FOOD_HUNGER_WARM_MILK = 30
-  const val FOOD_HUNGER_BERRY_JUICE = 28
-  const val FOOD_HUNGER_HERBAL_TEA = 26
+  // Food hunger gains (base before stage scaling) — free items fill slowly, paid items fill fast
+  const val FOOD_HUNGER_PLAIN_CRACKER = 10
+  const val FOOD_HUNGER_CHICKEN = 42
+  const val FOOD_HUNGER_RICE_BALL = 36
+  const val FOOD_HUNGER_BERRY_TART = 32
+  const val FOOD_HUNGER_PLAIN_WATER = 8
+  const val FOOD_HUNGER_WARM_MILK = 34
+  const val FOOD_HUNGER_BERRY_JUICE = 30
+  const val FOOD_HUNGER_HERBAL_TEA = 28
 
   // Stage multipliers for food hunger restoration (Baby fills quickest, Adult needs most)
   const val FOOD_MULT_BABY = 1.45f

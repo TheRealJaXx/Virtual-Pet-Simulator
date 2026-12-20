@@ -89,7 +89,8 @@ class PetRepository(
   ): PetSnapshot {
     val slot = slotDocId(profile.docId)
     val decay = localCache.readUnconsumedDecay(slot)
-    return profile.toSnapshot(bakedOffset).copy(
+    val birthOffset = localCache.readBirthOffsetMillis(slot)
+    return profile.toSnapshot(bakedOffset, birthOffset).copy(
       unconsumedHungerMs = decay.hungerMs,
       unconsumedHygieneMs = decay.hygieneMs,
       unconsumedHappinessMs = decay.happinessMs,
@@ -338,8 +339,8 @@ class PetRepository(
       if (occupiedSlots.isEmpty()) {
         localCache.resetTimeOffset()
       }
-      val virtualNow = localCache.currentVirtualTimeMillis()
-      val nowMillis = System.currentTimeMillis()
+      val currentTimeOffset = localCache.readTimeOffsetMillis()
+      val virtualNow = System.currentTimeMillis() + currentTimeOffset
       val economy = readEconomyBestEffort(uid)
       val bonusCoins = economy.pendingBonusCoins.coerceAtLeast(0)
       val startingCoins = (60 + bonusCoins).coerceAtMost(1_000_000)
@@ -363,7 +364,7 @@ class PetRepository(
         poopPresent = false,
         poopCount = 0L,
         poopCreatedAtMillis = 0L,
-        lastPoopAtMillis = nowMillis,
+        lastPoopAtMillis = virtualNow,
         lowHungerSinceMillis = 0L,
         sick = false,
         sickDosesRemaining = 0L,
@@ -375,6 +376,7 @@ class PetRepository(
         lastCheckInEpochDay = 0L,
       )
 
+      localCache.setBirthOffsetMillis(targetSlot, currentTimeOffset)
       localCache.setEggStartMillis(targetSlot, virtualNow)
       localCache.clearUnconsumedDecay(targetSlot)
       withTimeout(AWAIT_TIMEOUT_MILLIS) {
@@ -393,7 +395,7 @@ class PetRepository(
         xpDelta = 0,
       )
       if (targetSlot == PET_DOC_ID) {
-        syncSurfaces(profile.toSnapshot())
+        syncSurfaces(profile.toSnapshot(birthOffsetMillis = currentTimeOffset))
       }
       Result.success(targetSlot)
     } catch (e: TimeoutCancellationException) {
@@ -416,8 +418,9 @@ class PetRepository(
       val uid = requireUserId(userId)
       val virtualNow = localCache.currentVirtualTimeMillis()
       val bakedOffset = localCache.readBakedOffsetMillis()
+      val birthOffset = localCache.readBirthOffsetMillis(slotId)
       val outcome = StatDecayEngine.completeEggHatch(
-        snapshot = currentPet.toSnapshot(bakedOffset),
+        snapshot = currentPet.toSnapshot(bakedOffset, birthOffset),
         nowMillis = virtualNow,
       )
       val s = outcome.updated
@@ -1481,6 +1484,7 @@ class PetRepository(
           .await()
       }
       localCache.setEggStartMillis(cleanSlot, 0L)
+      localCache.setBirthOffsetMillis(cleanSlot, 0L)
       localCache.clearUnconsumedDecay(cleanSlot)
       Result.success(Unit)
     } catch (e: TimeoutCancellationException) {

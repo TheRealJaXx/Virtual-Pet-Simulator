@@ -27,8 +27,12 @@ enum class PetSpecies(
   FROG("Frog", SpeciesPalette.SAGE_MOSS);
 
   companion object {
-    fun fromNameOrDefault(raw: String?): PetSpecies =
-      entries.firstOrNull { it.name == raw } ?: CAT
+    /**
+     * Active adoptable/visible species for the current build (Dog-only while rebuilding sprites in Kotlin).
+     */
+    val availableEntries: List<PetSpecies> = listOf(DOG)
+
+    fun fromNameOrDefault(raw: String?): PetSpecies = DOG
   }
 }
 
@@ -366,57 +370,57 @@ object RoomThemeCatalog {
   val themes: List<RoomTheme> = listOf(
     RoomTheme(
       id = "COTTAGE_DAY",
-      name = "Sage LCD",
-      description = "Classic sunlit cottage handheld screen.",
+      name = "Classic Olive LCD",
+      description = "Authentic monochrome handheld dot-matrix screen.",
       priceCoins = 0,
-      lcdBgHex = 0xFFDCE7CC,
-      lcdFloorHex = 0xFFB8C9A3,
-      lcdAccentHex = 0xFF8AA176,
+      lcdBgHex = 0xFFC7D3B4,
+      lcdFloorHex = 0xFFAEBC9A,
+      lcdAccentHex = 0xFF1D2418,
     ),
     RoomTheme(
       id = "PASTEL_MEADOW",
-      name = "Sky Picnic",
-      description = "Breezy morning sky over clover grass.",
+      name = "Pocket Gray",
+      description = "Crisp silver-gray monochrome LCD finish.",
       priceCoins = 50,
-      lcdBgHex = 0xFFD6EEF8,
-      lcdFloorHex = 0xFFAAD8A8,
-      lcdAccentHex = 0xFF77B47C,
+      lcdBgHex = 0xFFD9DCD5,
+      lcdFloorHex = 0xFFBFC4BA,
+      lcdAccentHex = 0xFF1E201C,
     ),
     RoomTheme(
       id = "SAKURA_NOOK",
-      name = "Blossom Tea",
-      description = "Warm petal-pink tatami study.",
+      name = "Warm Paper",
+      description = "High-contrast warm parchment mono LCD.",
       priceCoins = 85,
-      lcdBgHex = 0xFFFBE3E8,
-      lcdFloorHex = 0xFFEBC0B0,
-      lcdAccentHex = 0xFFD38D8D,
+      lcdBgHex = 0xFFE5E0D3,
+      lcdFloorHex = 0xFFCBC4B4,
+      lcdAccentHex = 0xFF231F19,
     ),
     RoomTheme(
       id = "STARLIGHT_LOFT",
-      name = "Starlight Loft",
-      description = "Cozy midnight indigo window & amber lamp.",
+      name = "Night Inverted",
+      description = "Dark backlit monochrome slate screen.",
       priceCoins = 120,
-      lcdBgHex = 0xFF282B42,
-      lcdFloorHex = 0xFF3A3E5B,
-      lcdAccentHex = 0xFFF0C66E,
+      lcdBgHex = 0xFF1D221B,
+      lcdFloorHex = 0xFF2A3127,
+      lcdAccentHex = 0xFFC7D3B4,
     ),
     RoomTheme(
       id = "LANTERN_GARDEN",
-      name = "Lantern Garden",
-      description = "Twilight jade moss warmed by paper lanterns.",
+      name = "Moss LCD",
+      description = "Deep retro sage-green monochrome backlight.",
       priceCoins = EconomyConfig.THEME_PRICE_LANTERN_GARDEN,
-      lcdBgHex = 0xFF2F453E,
-      lcdFloorHex = 0xFF425E51,
-      lcdAccentHex = 0xFFF4B961,
+      lcdBgHex = 0xFF9EB08E,
+      lcdFloorHex = 0xFF839673,
+      lcdAccentHex = 0xFF172013,
     ),
     RoomTheme(
       id = "CLOUD_SANCTUARY",
-      name = "Cloud Sanctuary",
-      description = "Airy pearl-lavender skies with gilded trim.",
+      name = "Pearl Mono",
+      description = "Bright alabaster monochrome pocket display.",
       priceCoins = EconomyConfig.THEME_PRICE_CLOUD_SANCTUARY,
-      lcdBgHex = 0xFFECE6F8,
-      lcdFloorHex = 0xFFD5CEF0,
-      lcdAccentHex = 0xFFF2C94C,
+      lcdBgHex = 0xFFEAECE7,
+      lcdFloorHex = 0xFFCFD3CB,
+      lcdAccentHex = 0xFF171915,
     ),
   )
 
@@ -426,7 +430,7 @@ object RoomThemeCatalog {
 
 data class PetSnapshot(
   val name: String = "Mochi",
-  val species: PetSpecies = PetSpecies.CAT,
+  val species: PetSpecies = PetSpecies.DOG,
   val speciesPalette: SpeciesPalette = SpeciesPalette.SAGE_MOSS,
   val stage: EvolutionStage = EvolutionStage.EGG,
   val xp: Int = 0,

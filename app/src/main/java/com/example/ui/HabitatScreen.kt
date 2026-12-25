@@ -1,15 +1,18 @@
 package com.example.ui
 
+import android.view.SoundEffectConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -90,6 +95,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -97,7 +104,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -124,18 +135,29 @@ import com.aistudio.pocketpal.shared.FoodItem
 import com.aistudio.pocketpal.shared.MiniGameEngine
 import com.aistudio.pocketpal.shared.MiniGameQuota
 import com.aistudio.pocketpal.shared.MiniGameQuotaStatus
+import com.aistudio.pocketpal.shared.PetBehaviorDecision
+import com.aistudio.pocketpal.shared.PetBehaviorEngine
+import com.aistudio.pocketpal.shared.PetBehaviorState
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetEmote
 import com.aistudio.pocketpal.shared.PetMiniGameCatalog
 import com.aistudio.pocketpal.shared.PetMiniGameSpec
 import com.aistudio.pocketpal.shared.PetMood
+import com.aistudio.pocketpal.shared.PetMoodTier
+import com.aistudio.pocketpal.shared.PetPoseTransform
+import com.aistudio.pocketpal.shared.PetReactionKind
 import com.aistudio.pocketpal.shared.PetRequest
 import com.aistudio.pocketpal.shared.PetRequestEngine
 import com.aistudio.pocketpal.shared.PetRequestKind
 import com.aistudio.pocketpal.shared.PetSitterEngine
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
+import com.aistudio.pocketpal.shared.PetSpeciesTraits
+import com.aistudio.pocketpal.shared.PixelBehaviorEmote
 import com.aistudio.pocketpal.shared.PixelEggExplosionSprite
 import com.aistudio.pocketpal.shared.PixelFoodOrPropSprite
+import com.aistudio.pocketpal.shared.PixelLandingDustPuff
+import com.aistudio.pocketpal.shared.PixelPetGroundShadow
 import com.aistudio.pocketpal.shared.PixelPetSprite
 import com.aistudio.pocketpal.shared.PixelRandomEggBadge
 import com.aistudio.pocketpal.shared.PixelSickGroundShadow
@@ -158,9 +180,10 @@ import java.util.TimeZone
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.pow
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 
 private sealed interface LcdMode {
   data object Idle : LcdMode
@@ -405,70 +428,53 @@ private data class IdleMotionStyle(
   val yOffsetPx: Float,
 )
 
-private fun speciesWalkDurationMillis(species: PetSpecies): Int = when (species) {
-  PetSpecies.DOG -> 4200
-  PetSpecies.CAT -> 5200
-  PetSpecies.FISH -> 4800
-  PetSpecies.MOUSE -> 3200
-  PetSpecies.TURTLE -> 8200
-  PetSpecies.BIRD -> 4000
-  PetSpecies.RABBIT -> 4600
-  PetSpecies.ALIEN -> 4400
-  PetSpecies.HAMSTER -> 3400
-  PetSpecies.FERRET -> 3600
-  PetSpecies.HEDGEHOG -> 5800
-  PetSpecies.DINOSAUR -> 5000
-  PetSpecies.UNICORN -> 4200
-  PetSpecies.PENGUIN -> 5400
-  PetSpecies.FOX -> 3900
-  PetSpecies.FROG -> 4600
-}
+private fun speciesWalkDurationMillis(species: PetSpecies): Int =
+  PetSpeciesTraits.forSpecies(species).walkDurationMs
 
-private fun speciesFrameDurationMillis(species: PetSpecies): Int = when (species) {
-  PetSpecies.DOG -> 420
-  PetSpecies.CAT -> 620
-  PetSpecies.FISH -> 440
-  PetSpecies.MOUSE -> 300
-  PetSpecies.TURTLE -> 900
-  PetSpecies.BIRD -> 340
-  PetSpecies.RABBIT -> 480
-  PetSpecies.ALIEN -> 380
-  PetSpecies.HAMSTER -> 290
-  PetSpecies.FERRET -> 320
-  PetSpecies.HEDGEHOG -> 520
-  PetSpecies.DINOSAUR -> 480
-  PetSpecies.UNICORN -> 390
-  PetSpecies.PENGUIN -> 460
-  PetSpecies.FOX -> 350
-  PetSpecies.FROG -> 430
+private fun speciesFrameDurationMillis(species: PetSpecies): Int =
+  PetSpeciesTraits.forSpecies(species).frameDurationMs
+
+private const val RETRO_LCD_GRID_SIZE = 64
+private const val RETRO_LCD_OFFSCREEN_CELLS = 8
+
+/**
+ * Lightweight 64x64 dot-matrix LCD overlay giving the console viewport a crisp monochrome handheld feel.
+ */
+@Composable
+private fun RetroLcdGridOverlay(
+  inkColor: Color,
+  gridSize: Int = RETRO_LCD_GRID_SIZE,
+  modifier: Modifier = Modifier,
+) {
+  Canvas(modifier = modifier) {
+    val stepX = size.width / gridSize.toFloat()
+    val stepY = size.height / gridSize.toFloat()
+    if (stepX < 1.5f || stepY < 1.5f) return@Canvas
+    val lineColor = inkColor.copy(alpha = 0.055f)
+    for (i in 1 until gridSize) {
+      val x = i * stepX
+      drawLine(
+        color = lineColor,
+        start = Offset(x, 0f),
+        end = Offset(x, size.height),
+        strokeWidth = 0.7f,
+      )
+      val y = i * stepY
+      drawLine(
+        color = lineColor,
+        start = Offset(0f, y),
+        end = Offset(size.width, y),
+        strokeWidth = 0.7f,
+      )
+    }
+  }
 }
 
 private fun speciesYOffsetPx(
   species: PetSpecies,
   walkFraction: Float,
   densityScale: Float,
-): Float {
-  val phase = walkFraction * (2f * PI.toFloat())
-  val dpOffset = when (species) {
-    PetSpecies.DOG -> -abs(sin(phase * 3.0f)) * 5.5f
-    PetSpecies.CAT -> -abs(sin(phase * 2.0f)) * 2.5f
-    PetSpecies.FISH -> -20f + sin(phase * 2.5f) * 9.5f
-    PetSpecies.MOUSE -> -abs(sin(phase * 5.0f)) * 2.2f
-    PetSpecies.TURTLE -> -abs(sin(phase * 1.5f)) * 1.2f
-    PetSpecies.BIRD -> -24f - abs(sin(phase * 3.5f)) * 9.0f
-    PetSpecies.RABBIT -> -abs(sin(phase * 2.5f)).pow(0.75f) * 16.0f
-    PetSpecies.ALIEN -> -10f + sin(phase * 3.0f) * 6.5f
-    PetSpecies.HAMSTER -> -abs(sin(phase * 4.5f)) * 2.5f
-    PetSpecies.FERRET -> -abs(sin(phase * 3.5f)) * 6.0f
-    PetSpecies.HEDGEHOG -> -abs(sin(phase * 2.5f)) * 1.8f
-    PetSpecies.DINOSAUR -> -abs(sin(phase * 2.0f)) * 4.0f
-    PetSpecies.UNICORN -> -abs(sin(phase * 3.0f)).pow(0.85f) * 8.5f
-    PetSpecies.PENGUIN -> -abs(sin(phase * 2.5f)) * 3.0f
-    PetSpecies.FOX -> -abs(sin(phase * 3.5f)) * 5.0f
-    PetSpecies.FROG -> -abs(sin(phase * 2.0f)).pow(0.70f) * 18.0f
-  }
-  return dpOffset * densityScale
-}
+): Float = PetSpeciesTraits.verticalOffsetDp(species, walkFraction) * densityScale
 
 private suspend fun animateLinearValue(
   from: Float,
@@ -660,13 +666,12 @@ private fun HatchOnboardingContent(
   BackHandler(enabled = canCancel) { onCancel() }
 
   val haptic = LocalHapticFeedback.current
-  val speciesList = remember { PetSpecies.entries }
-  val availableSpecies = remember(ownedSpecies) { speciesList.filter { it !in ownedSpecies } }
-  val totalOptions = speciesList.size + 1 // 16 species + Random
-  val defaultIndex = remember(ownedSpecies) {
-    speciesList.indexOfFirst { it !in ownedSpecies }.coerceAtLeast(0)
-  }
-  var selectedOptionIndex by remember(ownedSpecies) { mutableIntStateOf(defaultIndex) }
+  val speciesList = remember { PetSpecies.availableEntries }
+  val availableSpecies = speciesList
+  val hasCarousel = speciesList.size > 1
+  val totalOptions = if (hasCarousel) speciesList.size + 1 else speciesList.size
+  val defaultIndex = 0
+  var selectedOptionIndex by remember(speciesList) { mutableIntStateOf(defaultIndex) }
   var petName by remember(slotNumber) {
     mutableStateOf(
       when (slotNumber) {
@@ -679,32 +684,12 @@ private fun HatchOnboardingContent(
 
   val currentSpecies = speciesList.getOrNull(selectedOptionIndex)
   val isRandom = currentSpecies == null
-  val isAlreadyOwned = currentSpecies != null && currentSpecies in ownedSpecies
+  val isAlreadyOwned = hasCarousel && currentSpecies != null && currentSpecies in ownedSpecies
 
-  var previewWalk by remember(currentSpecies) { mutableFloatStateOf(0.5f) }
-  var previewWalkingRight by remember(currentSpecies) { mutableStateOf(true) }
-
-  LaunchedEffect(currentSpecies) {
-    if (currentSpecies != null) {
-      val dur = speciesWalkDurationMillis(currentSpecies)
-      var current = previewWalk.coerceIn(0f, 1f)
-      while (true) {
-        previewWalkingRight = true
-        val firstDur = ((1f - current).coerceIn(0f, 1f) * dur).roundToInt()
-        if (firstDur > 0) {
-          animateLinearValue(from = current, to = 1f, durationMillis = firstDur) { previewWalk = it }
-        } else {
-          previewWalk = 1f
-        }
-        current = 1f
-        delay(280L)
-        previewWalkingRight = false
-        animateLinearValue(from = 1f, to = 0f, durationMillis = dur) { previewWalk = it }
-        current = 0f
-        delay(280L)
-      }
-    }
-  }
+  // Virtual pet select screen displays the stationary 2-frame front-facing retro puppy sheet centered in the 64x64 LCD.
+  val previewWalk = 0.5f
+  val previewWalkingRight = true
+  val previewIsMoving = false
 
   val stepLeft: () -> Unit = {
     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -753,7 +738,7 @@ private fun HatchOnboardingContent(
             text = if (canCancel) "Adopt Pet (Slot $slotNumber/${PetSnapshot.MAX_PET_SLOTS})" else "Choose Your PocketPal",
             style = MaterialTheme.typography.headlineSmall,
           )
-          if (ownedSpecies.isNotEmpty()) {
+          if (hasCarousel && ownedSpecies.isNotEmpty()) {
             Text(
               text = "Pick a different species than your current pets",
               style = MaterialTheme.typography.labelSmall,
@@ -785,152 +770,170 @@ private fun HatchOnboardingContent(
         modifier = Modifier.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // LCD Console Viewport showing 1 Baby pet at a time (or Random)
+        // Square 64x64 Monochrome LCD Console Viewport showing 1 Baby pet at a time (or Random)
         val defaultTheme = remember { RoomThemeCatalog.themes.first() }
-        BoxWithConstraints(
+        val defaultLcdBg = Color(defaultTheme.lcdBgHex)
+        val defaultLcdFloor = Color(defaultTheme.lcdFloorHex)
+        val defaultLcdInk = Color(defaultTheme.lcdAccentHex)
+        Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(236.dp)
+            .height(252.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(defaultTheme.lcdBgHex))
+            .background(defaultLcdBg.copy(alpha = 0.88f))
             .border(2.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
             .testTag("species_chooser_lcd"),
+          contentAlignment = Alignment.Center,
         ) {
-          val density = LocalDensity.current
-          Image(
-            painter = painterResource(id = R.drawable.img_cozy_habitat),
-            contentDescription = null,
+          // Centered 1:1 64x64 monochrome LCD screen bezel
+          BoxWithConstraints(
             modifier = Modifier
-              .fillMaxSize()
-              .alpha(0.20f),
-            contentScale = ContentScale.Crop,
-          )
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(50.dp)
-              .align(Alignment.BottomCenter)
-              .background(Color(defaultTheme.lcdFloorHex).copy(alpha = 0.85f)),
-          )
-
-          Row(
-            modifier = Modifier
-              .align(Alignment.TopCenter)
-              .padding(top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+              .padding(vertical = 8.dp)
+              .aspectRatio(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .background(defaultLcdBg)
+              .border(2.dp, defaultLcdInk.copy(alpha = 0.72f), RoundedCornerShape(8.dp)),
           ) {
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            val lcdSide = maxWidth
+            val floorHeight = lcdSide * (6f / RETRO_LCD_GRID_SIZE)
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(floorHeight)
+                .align(Alignment.BottomCenter)
+                .background(defaultLcdFloor),
+            )
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .align(Alignment.BottomCenter)
+                .offset(y = -floorHeight)
+                .background(defaultLcdInk.copy(alpha = 0.35f)),
+            )
+            RetroLcdGridOverlay(
+              inkColor = defaultLcdInk,
+              gridSize = RETRO_LCD_GRID_SIZE,
+              modifier = Modifier.fillMaxSize(),
+            )
+
+            Row(
+              modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              val label = if (currentSpecies == null) {
-                "$totalOptions/$totalOptions • Random Surprise"
-              } else {
-                "${selectedOptionIndex + 1}/$totalOptions • ${currentSpecies.displayName}"
-              }
-              Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-              )
-            }
-            if (isAlreadyOwned) {
               Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(6.dp),
+                color = defaultLcdBg.copy(alpha = 0.92f),
+                modifier = Modifier.border(1.dp, defaultLcdInk.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
               ) {
+                val label = when {
+                  currentSpecies == null -> "$totalOptions/$totalOptions • Random"
+                  hasCarousel -> "${selectedOptionIndex + 1}/$totalOptions • ${currentSpecies.displayName}"
+                  else -> currentSpecies.displayName
+                }
                 Text(
-                  text = "Owned",
-                  style = MaterialTheme.typography.labelSmall,
+                  text = label,
+                  style = MaterialTheme.typography.labelMedium,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onErrorContainer,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  color = defaultLcdInk,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                 )
               }
-            }
-          }
-
-          if (isRandom) {
-            Column(
-              modifier = Modifier.align(Alignment.Center),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              PixelRandomEggBadge(
-                modifier = Modifier
-                  .size(108.dp)
-                  .testTag("species_preview_random"),
-              )
-              Text(
-                text = "Picks one of the ${availableSpecies.size} unowned pets",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-            }
-          } else {
-            val previewSnapshot = remember(currentSpecies) {
-              PetSnapshot(
-                name = petName.ifBlank { "Mochi" },
-                species = currentSpecies,
-                speciesPalette = currentSpecies.defaultPalette,
-                stage = EvolutionStage.BABY,
-              )
-            }
-            val spriteSize = 120.dp
-            val spritePx = with(density) { spriteSize.toPx() }
-            val usableWidthPx = with(density) { (maxWidth - 28.dp).toPx() }
-            val travelPx = (usableWidthPx - spritePx).coerceAtLeast(0f)
-
-            PixelPetSprite(
-              snapshot = previewSnapshot,
-              flipHorizontal = !previewWalkingRight,
-              frameDurationMillis = speciesFrameDurationMillis(currentSpecies),
-              modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 14.dp, bottom = 18.dp)
-                .offset {
-                  val wf = previewWalk
-                  IntOffset(
-                    x = (travelPx * wf).roundToInt(),
-                    y = speciesYOffsetPx(currentSpecies, wf, density.density).roundToInt(),
+              if (isAlreadyOwned) {
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = defaultLcdInk,
+                ) {
+                  Text(
+                    text = "Owned",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = defaultLcdBg,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                   )
                 }
-                .size(spriteSize)
-                .alpha(if (isAlreadyOwned) 0.55f else 1f)
-                .testTag("species_preview_${currentSpecies.name}"),
-            )
+              }
+            }
+
+            if (isRandom) {
+              Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                PixelRandomEggBadge(
+                  modifier = Modifier
+                    .size(lcdSide * 0.46f)
+                    .testTag("species_preview_random"),
+                )
+                Text(
+                  text = "${availableSpecies.size} unowned",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = defaultLcdInk,
+                )
+              }
+            } else {
+              val previewSnapshot = remember(currentSpecies) {
+                PetSnapshot(
+                  name = petName.ifBlank { "Mochi" },
+                  species = currentSpecies,
+                  speciesPalette = currentSpecies.defaultPalette,
+                  stage = EvolutionStage.BABY,
+                )
+              }
+              // Exact 32x32 sprite centered inside the 64x64 monochrome LCD screen
+              val spriteSize = lcdSide * (32f / RETRO_LCD_GRID_SIZE)
+              PixelPetSprite(
+                snapshot = previewSnapshot,
+                flipHorizontal = !previewWalkingRight,
+                frameDurationMillis = speciesFrameDurationMillis(currentSpecies),
+                behaviorState = if (previewIsMoving) PetBehaviorState.IDLE_WALK else PetBehaviorState.SITTING,
+                isMoving = previewIsMoving,
+                isSelectScreen = true,
+                lcdInkColor = defaultLcdInk,
+                monochromeLcd = true,
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .padding(bottom = floorHeight)
+                  .size(spriteSize)
+                  .alpha(if (isAlreadyOwned) 0.55f else 1f)
+                  .testTag("species_preview_${currentSpecies.name}"),
+              )
+            }
           }
 
-          IconButton(
-            onClick = stepLeft,
-            modifier = Modifier
-              .align(Alignment.CenterStart)
-              .padding(start = 2.dp)
-              .minimumInteractiveComponentSize()
-              .testTag("chooser_arrow_left"),
-          ) {
-            Icon(
-              Icons.Filled.ChevronLeft,
-              contentDescription = "Previous pet",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-          IconButton(
-            onClick = stepRight,
-            modifier = Modifier
-              .align(Alignment.CenterEnd)
-              .padding(end = 2.dp)
-              .minimumInteractiveComponentSize()
-              .testTag("chooser_arrow_right"),
-          ) {
-            Icon(
-              Icons.Filled.ChevronRight,
-              contentDescription = "Next pet",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
+          if (hasCarousel) {
+            IconButton(
+              onClick = stepLeft,
+              modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 2.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("chooser_arrow_left"),
+            ) {
+              Icon(
+                Icons.Filled.ChevronLeft,
+                contentDescription = "Previous pet",
+                tint = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            IconButton(
+              onClick = stepRight,
+              modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 2.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("chooser_arrow_right"),
+            ) {
+              Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = "Next pet",
+                tint = MaterialTheme.colorScheme.onSurface,
+              )
+            }
           }
         }
 
@@ -944,42 +947,52 @@ private fun HatchOnboardingContent(
             .testTag("pet_name_input"),
         )
 
-        // Classic 4 Handheld Buttons: Back, Left, Right, Enter
+        // Classic 4 Handheld Buttons when choosing between species, or clean single adopt action for Dog-only
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          HandheldButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            label = if (canCancel) "Cancel" else "Back",
-            isPrimary = false,
-            onClick = { if (canCancel) onCancel() else selectedOptionIndex = defaultIndex },
-            modifier = Modifier.weight(1f).testTag("chooser_btn_back"),
-          )
-          HandheldButton(
-            icon = Icons.Filled.ChevronLeft,
-            label = "Left",
-            isPrimary = false,
-            onClick = stepLeft,
-            modifier = Modifier.weight(1f).testTag("chooser_btn_left"),
-          )
-          HandheldButton(
-            icon = Icons.Filled.ChevronRight,
-            label = "Right",
-            isPrimary = false,
-            onClick = stepRight,
-            modifier = Modifier.weight(1f).testTag("chooser_btn_right"),
-          )
+          if (hasCarousel) {
+            HandheldButton(
+              icon = Icons.AutoMirrored.Filled.ArrowBack,
+              label = if (canCancel) "Cancel" else "Back",
+              isPrimary = false,
+              onClick = { if (canCancel) onCancel() else selectedOptionIndex = defaultIndex },
+              modifier = Modifier.weight(1f).testTag("chooser_btn_back"),
+            )
+            HandheldButton(
+              icon = Icons.Filled.ChevronLeft,
+              label = "Left",
+              isPrimary = false,
+              onClick = stepLeft,
+              modifier = Modifier.weight(1f).testTag("chooser_btn_left"),
+            )
+            HandheldButton(
+              icon = Icons.Filled.ChevronRight,
+              label = "Right",
+              isPrimary = false,
+              onClick = stepRight,
+              modifier = Modifier.weight(1f).testTag("chooser_btn_right"),
+            )
+          } else if (canCancel) {
+            HandheldButton(
+              icon = Icons.AutoMirrored.Filled.ArrowBack,
+              label = "Cancel",
+              isPrimary = false,
+              onClick = onCancel,
+              modifier = Modifier.weight(1f).testTag("chooser_btn_back"),
+            )
+          }
           HandheldButton(
             icon = Icons.Filled.CheckCircle,
             label = when {
               isBusy -> "..."
               isAlreadyOwned -> "Owned"
-              else -> "Enter"
+              else -> if (hasCarousel) "Enter" else "Adopt Dog"
             },
             isPrimary = true,
             onClick = confirmAdopt,
-            modifier = Modifier.weight(1f).testTag("hatch_button"),
+            modifier = Modifier.weight(if (hasCarousel) 1f else 2f).testTag("hatch_button"),
           )
         }
       }
@@ -1035,6 +1048,8 @@ private fun ActiveTamagotchiHabitat(
   onSignOut: () -> Unit,
 ) {
   val haptic = LocalHapticFeedback.current
+  val view = LocalView.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   val rewardedAdController = rememberRewardedAdController()
   val roomTheme = remember(snapshot.equippedThemeId) {
     RoomThemeCatalog.findById(snapshot.equippedThemeId)
@@ -1150,43 +1165,267 @@ private fun ActiveTamagotchiHabitat(
     lcdMode is LcdMode.HealthSyringeAnimation ||
     lcdMode is LcdMode.NoAnimation
 
+  // Contextual living pet behavior state machine (low-allocation, low-end friendly)
+  var behaviorState by remember(activeSlotId, snapshot.species) {
+    mutableStateOf(
+      if (snapshot.sleeping) PetBehaviorState.SLEEPING else PetBehaviorState.IDLE_WALK
+    )
+  }
+  var behaviorDurationMs by remember(activeSlotId, snapshot.species) { mutableLongStateOf(2_800L) }
+  var behaviorProgress by remember(activeSlotId, snapshot.species) { mutableFloatStateOf(0f) }
+  var behaviorEmote by remember(activeSlotId, snapshot.species) { mutableStateOf(PetEmote.NONE) }
+  var behaviorCycleNonce by remember(activeSlotId, snapshot.species) { mutableIntStateOf(0) }
+  var lastBackgroundAtMillis by remember { mutableLongStateOf(0L) }
+  var lastReactedRequestId by remember(activeSlotId) { mutableStateOf<String?>(null) }
+  var navSoundCounter by remember { mutableIntStateOf(0) }
+  var greetedSlotKey by remember { mutableStateOf("") }
+
+  var isActivelyWalking by remember(activeSlotId, snapshot.species) { mutableStateOf(false) }
+
+  val currentSnapshotForBehavior by rememberUpdatedState(snapshot)
+  val applyBehaviorDecision: (PetBehaviorDecision) -> Unit = remember(activeSlotId, snapshot.species) {
+    { decision ->
+      behaviorState = decision.state
+      behaviorDurationMs = decision.durationMillis
+      behaviorProgress = 0f
+      behaviorEmote = decision.emote
+      // Never flip facing externally while a walk leg is running (causes moonwalking)
+      // or while sick (sick pets rest in place).
+      if (decision.state != PetBehaviorState.IDLE_WALK && !currentSnapshotForBehavior.sick) {
+        decision.lookRight?.let { walkingRight = it }
+      }
+      behaviorCycleNonce++
+    }
+  }
+
+  // Greet player gently when switching to an awake hatched pet or returning from background.
+  LaunchedEffect(activeSlotId, snapshot.species, snapshot.stage, snapshot.sleeping) {
+    val slotKey = "$activeSlotId:${snapshot.species.name}"
+    if (snapshot.stage != EvolutionStage.EGG && !snapshot.sleeping && greetedSlotKey != slotKey) {
+      greetedSlotKey = slotKey
+      PetBehaviorEngine.greetingDecision(snapshot, PetBehaviorEngine.MIN_AWAY_FOR_GREETING_MILLIS)?.let {
+        applyBehaviorDecision(it)
+      }
+    } else if (snapshot.sleeping && behaviorState != PetBehaviorState.SLEEPING) {
+      applyBehaviorDecision(
+        PetBehaviorDecision(PetBehaviorState.SLEEPING, durationMillis = 3_600L, emote = PetEmote.SLEEP_ZZZ)
+      )
+    }
+  }
+
+  DisposableEffect(lifecycleOwner, activeSlotId) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_STOP -> {
+          lastBackgroundAtMillis = System.currentTimeMillis()
+        }
+        Lifecycle.Event.ON_RESUME -> {
+          val awayMs = if (lastBackgroundAtMillis > 0L) {
+            (System.currentTimeMillis() - lastBackgroundAtMillis).coerceAtLeast(0L)
+          } else 0L
+          lastBackgroundAtMillis = 0L
+          PetBehaviorEngine.greetingDecision(currentSnapshotForBehavior, awayMs)?.let {
+            applyBehaviorDecision(it)
+          }
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // React with curiosity when a new pet want/request thought bubble appears.
+  LaunchedEffect(activePetRequest?.id, snapshot.sleeping, lcdMode) {
+    val req = activePetRequest
+    if (req != null &&
+      req.id != lastReactedRequestId &&
+      lcdMode is LcdMode.Idle &&
+      !snapshot.sleeping &&
+      snapshot.stage != EvolutionStage.EGG &&
+      req.isActive(effectiveNowMillis)
+    ) {
+      lastReactedRequestId = req.id
+      PetBehaviorEngine.reactionDecision(snapshot, PetReactionKind.REQUEST_APPEARED)?.let {
+        applyBehaviorDecision(it)
+      }
+    }
+  }
+
+  // Smooth vsync-locked 60fps behavior driver with exponential pose blending & turn squash
+  var smoothedPose by remember(activeSlotId, snapshot.species) { mutableStateOf(PetPoseTransform()) }
+  var turnScaleX by remember(activeSlotId, snapshot.species) { mutableFloatStateOf(1f) }
+  var lastFacingRight by remember(activeSlotId, snapshot.species) { mutableStateOf(walkingRight) }
+  var ambientClockSec by remember(activeSlotId, snapshot.species) { mutableFloatStateOf(0f) }
+
+  LaunchedEffect(walkingRight, snapshot.sleeping) {
+    if (walkingRight != lastFacingRight && !snapshot.sleeping) {
+      lastFacingRight = walkingRight
+      // Crisp 150ms squash-turn so flipping directions feels alive instead of snapping
+      animateLinearValue(from = 0.28f, to = 1f, durationMillis = 150) { turnScaleX = it }
+    } else {
+      lastFacingRight = walkingRight
+      turnScaleX = 1f
+    }
+  }
+
+  val isIdleHabitatVisible = lcdMode is LcdMode.Idle && snapshot.stage != EvolutionStage.EGG
+  LaunchedEffect(isIdleHabitatVisible, behaviorCycleNonce, snapshot.sleeping, snapshot.sick, snapshot.stage, activeSlotId) {
+    if (!isIdleHabitatVisible) return@LaunchedEffect
+    if (snapshot.sleeping && behaviorState != PetBehaviorState.SLEEPING) {
+      behaviorState = PetBehaviorState.SLEEPING
+      behaviorDurationMs = 3_600L
+      behaviorEmote = PetEmote.SLEEP_ZZZ
+    } else if (!snapshot.sleeping && behaviorState == PetBehaviorState.SLEEPING) {
+      behaviorState = PetBehaviorState.GREETING
+      behaviorDurationMs = 1_600L
+      behaviorEmote = PetEmote.HAPPY_SPARKLE
+    } else if (snapshot.sick && (behaviorState in PetBehaviorEngine.energeticStates || behaviorState == PetBehaviorState.IDLE_WALK)) {
+      behaviorState = PetBehaviorState.SITTING
+      behaviorDurationMs = 3_800L
+      behaviorEmote = PetEmote.NONE
+    }
+
+    val durMs = behaviorDurationMs.coerceAtLeast(550L).toFloat()
+    var elapsedMs = 0f
+    var lastNanos = 0L
+    behaviorProgress = 0f
+
+    if (snapshot.sleeping) {
+      // Calm low-power breathing tick when sleeping
+      while (elapsedMs < durMs) {
+        delay(50L)
+        elapsedMs += 50f
+        ambientClockSec += 0.05f
+        val p = (elapsedMs / durMs).coerceIn(0f, 1f)
+        behaviorProgress = p
+        val target = PetBehaviorEngine.computePose(
+          state = PetBehaviorState.SLEEPING,
+          progress = p,
+          species = currentSnapshotForBehavior.species,
+          stage = currentSnapshotForBehavior.stage,
+          mood = PetMoodTier.SLEEPING,
+          lookRight = walkingRight,
+        )
+        smoothedPose = PetBehaviorEngine.blendPose(smoothedPose, target, 0.25f)
+      }
+    } else {
+      // Full vsync-locked 60/120fps interpolation while awake
+      while (elapsedMs < durMs) {
+        withFrameNanos { nowNanos ->
+          val dtMs = if (lastNanos == 0L) 16.6f else ((nowNanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+          lastNanos = nowNanos
+          elapsedMs += dtMs
+          ambientClockSec += dtMs * 0.001f
+          val p = (elapsedMs / durMs).coerceIn(0f, 1f)
+          behaviorProgress = p
+          val rawTarget = PetBehaviorEngine.computePose(
+            state = behaviorState,
+            progress = p,
+            species = currentSnapshotForBehavior.species,
+            stage = currentSnapshotForBehavior.stage,
+            mood = PetBehaviorEngine.moodTier(currentSnapshotForBehavior),
+            lookRight = walkingRight,
+          )
+          val target = if (behaviorEmote != PetEmote.NONE) {
+            rawTarget.copy(emote = behaviorEmote, emoteProgress = p)
+          } else {
+            rawTarget
+          }
+          // Smooth exponential follow (~10 Hz convergence) eliminates pops between behaviors
+          val blendAlpha = (1f - exp(-dtMs * 0.014f)).coerceIn(0.08f, 1f)
+          smoothedPose = PetBehaviorEngine.blendPose(smoothedPose, target, blendAlpha)
+        }
+      }
+    }
+
+    val next = PetBehaviorEngine.selectNextBehavior(
+      snapshot = currentSnapshotForBehavior,
+      previous = behaviorState,
+      randomRoll = Random.nextFloat(),
+      secondRoll = Random.nextFloat(),
+    )
+    applyBehaviorDecision(next)
+  }
+
+  val behaviorPose = if (snapshot.stage == EvolutionStage.EGG) {
+    PetPoseTransform()
+  } else {
+    smoothedPose
+  }
+
+  val handlePetTap: () -> Unit = {
+    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    view.playSoundEffect(SoundEffectConstants.CLICK)
+    PetBehaviorEngine.reactionDecision(snapshot, PetReactionKind.TAP)?.let {
+      applyBehaviorDecision(it)
+    }
+  }
+
+  val triggerSoundCue: () -> Unit = {
+    navSoundCounter++
+    if (lcdMode is LcdMode.Idle && !snapshot.sleeping && snapshot.stage != EvolutionStage.EGG && navSoundCounter % 3 == 0) {
+      view.playSoundEffect(SoundEffectConstants.CLICK)
+      PetBehaviorEngine.reactionDecision(snapshot, PetReactionKind.SOUND)?.let {
+        applyBehaviorDecision(it)
+      }
+    }
+  }
+
   val shouldWalkIdle = lcdMode is LcdMode.Idle &&
     !snapshot.sleeping &&
-    snapshot.stage != EvolutionStage.EGG
+    !snapshot.sick &&
+    snapshot.hunger >= 40 &&
+    !actionBounce &&
+    snapshot.stage != EvolutionStage.EGG &&
+    behaviorState == PetBehaviorState.IDLE_WALK
 
   LaunchedEffect(shouldWalkIdle, snapshot.species, activeSlotId, snapshot.sick) {
-    if (shouldWalkIdle) {
-      val baseDuration = speciesWalkDurationMillis(snapshot.species)
-      val minBound = if (snapshot.sick) 0.28f else 0f
-      val maxBound = if (snapshot.sick) 0.72f else 1f
-      val duration = if (snapshot.sick) (baseDuration * 2.1f).roundToInt() else baseDuration
-      val pauseMs = if (snapshot.sick) 760L else 320L
-      val span = (maxBound - minBound).coerceAtLeast(0.01f)
-      var current = walkFraction.coerceIn(minBound, maxBound)
-      walkFraction = current
+    if (!shouldWalkIdle) {
+      isActivelyWalking = false
+      return@LaunchedEffect
+    }
+    // Scale slightly for the wider travel span that extends past both LCD edges
+    val duration = (speciesWalkDurationMillis(snapshot.species) * 1.25f).roundToInt()
+    val minBound = 0f
+    val maxBound = 1f
+    val pauseMs = 320L
+    val span = (maxBound - minBound).coerceAtLeast(0.01f)
+    var current = walkFraction.coerceIn(minBound, maxBound)
+    var movingRight = walkingRight
+    walkFraction = current
+    try {
       while (true) {
-        if (walkingRight) {
+        if (movingRight) {
+          walkingRight = true
           val rightDur = (((maxBound - current).coerceIn(0f, span) / span) * duration).roundToInt()
           if (rightDur > 0) {
+            isActivelyWalking = true
             animateLinearValue(from = current, to = maxBound, durationMillis = rightDur) { walkFraction = it }
           } else {
             walkFraction = maxBound
           }
+          isActivelyWalking = false
           current = maxBound
           delay(pauseMs)
-          walkingRight = false
+          movingRight = false
         } else {
+          walkingRight = false
           val leftDur = (((current - minBound).coerceIn(0f, span) / span) * duration).roundToInt()
           if (leftDur > 0) {
+            isActivelyWalking = true
             animateLinearValue(from = current, to = minBound, durationMillis = leftDur) { walkFraction = it }
           } else {
             walkFraction = minBound
           }
+          isActivelyWalking = false
           current = minBound
           delay(pauseMs)
-          walkingRight = true
+          movingRight = true
         }
       }
+    } finally {
+      isActivelyWalking = false
     }
   }
 
@@ -1221,6 +1460,9 @@ private fun ActiveTamagotchiHabitat(
         } else if (mode.careAction != null) {
           onCareAction(mode.careAction, true)
         }
+        PetBehaviorEngine.reactionDecision(currentSnapshotForBehavior, PetReactionKind.CARE_COMPLETE)?.let {
+          applyBehaviorDecision(it)
+        }
         lcdMode = LcdMode.Idle
       }
 
@@ -1249,6 +1491,9 @@ private fun ActiveTamagotchiHabitat(
         }
         delay(outroMs)
         onCareAction(PetCareAction.HEALTH, true)
+        PetBehaviorEngine.reactionDecision(currentSnapshotForBehavior, PetReactionKind.CARE_COMPLETE)?.let {
+          applyBehaviorDecision(it)
+        }
         lcdMode = LcdMode.Idle
       }
 
@@ -1351,6 +1596,7 @@ private fun ActiveTamagotchiHabitat(
     when (val mode = lcdMode) {
       LcdMode.Idle -> {
         selectedIconIndex = (selectedIconIndex - 1 + usableSelections.size) % usableSelections.size
+        triggerSoundCue()
       }
       is LcdMode.FoodCategoryMenu -> {
         val count = FoodCategory.entries.size
@@ -1381,6 +1627,7 @@ private fun ActiveTamagotchiHabitat(
     when (val mode = lcdMode) {
       LcdMode.Idle -> {
         selectedIconIndex = (selectedIconIndex + 1) % usableSelections.size
+        triggerSoundCue()
       }
       is LcdMode.FoodCategoryMenu -> {
         val count = FoodCategory.entries.size
@@ -1648,6 +1895,12 @@ private fun ActiveTamagotchiHabitat(
           floatingPopup = floatingPopup,
           walkFractionProvider = { walkFraction },
           walkingRight = walkingRight,
+          isActivelyWalking = isActivelyWalking,
+          behaviorState = behaviorState,
+          behaviorPose = behaviorPose,
+          turnScaleX = turnScaleX,
+          ambientClockSec = ambientClockSec,
+          onPetTap = handlePetTap,
           isEggHatchingAnim = isEggHatchingAnim,
           isEggExplosion = isEggExplosion,
           eggHatchPhaseProgress = eggHatchPhaseProgress,
@@ -2204,6 +2457,8 @@ private fun PetSlotsBar(
             PixelPetSprite(
               snapshot = liveSnap,
               frameDurationMillis = speciesFrameDurationMillis(liveSnap.species),
+              isSelectScreen = true,
+              monochromeLcd = true,
               modifier = Modifier.size(38.dp),
             )
             Column(
@@ -2289,6 +2544,12 @@ private fun TamagotchiLcdViewport(
   floatingPopup: String?,
   walkFractionProvider: () -> Float,
   walkingRight: Boolean,
+  isActivelyWalking: Boolean,
+  behaviorState: PetBehaviorState,
+  behaviorPose: PetPoseTransform,
+  turnScaleX: Float,
+  ambientClockSec: Float,
+  onPetTap: () -> Unit,
   isEggHatchingAnim: Boolean,
   isEggExplosion: Boolean,
   eggHatchPhaseProgress: Float,
@@ -2318,8 +2579,9 @@ private fun TamagotchiLcdViewport(
   onCheatSwipe: (CheatInput) -> Unit,
 ) {
   val isLightsOffScreen = snapshot.sleeping && (lcdMode is LcdMode.Idle || lcdMode is LcdMode.NoAnimation)
-  val effectiveLcdBg = if (isLightsOffScreen) Color(0xFF0D111C) else Color(roomTheme.lcdBgHex)
-  val effectiveLcdFloor = if (isLightsOffScreen) Color(0xFF151B2B) else Color(roomTheme.lcdFloorHex).copy(alpha = 0.85f)
+  val effectiveLcdBg = if (isLightsOffScreen) Color(0xFF171C15) else Color(roomTheme.lcdBgHex)
+  val effectiveLcdFloor = if (isLightsOffScreen) Color(0xFF232B20) else Color(roomTheme.lcdFloorHex)
+  val lcdInk = if (isLightsOffScreen) Color(0xFF9EB08E) else Color(roomTheme.lcdAccentHex)
   val density = LocalDensity.current
   val swipeMinPx = with(density) { 24.dp.toPx() }
   val cheatSwipeModifier = if (BuildConfig.DEBUG && lcdMode !is LcdMode.ActiveMiniGame) {
@@ -2355,27 +2617,24 @@ private fun TamagotchiLcdViewport(
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .height(256.dp)
+      .height(268.dp)
       .clip(RoundedCornerShape(18.dp))
-      .background(effectiveLcdBg)
+      .background(effectiveLcdBg.copy(alpha = 0.88f))
       .border(2.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
       .then(cheatSwipeModifier)
       .testTag("pet_habitat_canvas"),
   ) {
-    Image(
-      painter = painterResource(id = R.drawable.img_cozy_habitat),
-      contentDescription = null,
-      modifier = Modifier
-        .fillMaxSize()
-        .alpha(if (isLightsOffScreen) 0f else 0.20f),
-      contentScale = ContentScale.Crop,
-    )
     Box(
       modifier = Modifier
         .fillMaxWidth()
         .height(52.dp)
         .align(Alignment.BottomCenter)
-        .background(effectiveLcdFloor),
+        .background(effectiveLcdFloor.copy(alpha = 0.55f)),
+    )
+    RetroLcdGridOverlay(
+      inkColor = lcdInk,
+      gridSize = RETRO_LCD_GRID_SIZE,
+      modifier = Modifier.fillMaxSize(),
     )
 
     when (lcdMode) {
@@ -2509,6 +2768,8 @@ private fun TamagotchiLcdViewport(
                 val revealAlpha = ((eggExplosionProgress - 0.25f) / 0.45f).coerceIn(0f, 1f)
                 PixelPetSprite(
                   snapshot = babyPreview,
+                  lcdInkColor = lcdInk,
+                  monochromeLcd = true,
                   modifier = Modifier
                     .size(122.dp)
                     .alpha(revealAlpha),
@@ -2566,6 +2827,8 @@ private fun TamagotchiLcdViewport(
                 snapshot = snapshot,
                 eggCrackLevel = crackLevel,
                 frameDurationMillis = if (isEggHatchingAnim) 240 else 550,
+                lcdInkColor = lcdInk,
+                monochromeLcd = true,
                 modifier = Modifier
                   .offset { IntOffset(shakeXPx, bounceYPx) }
                   .size(134.dp)
@@ -2592,18 +2855,35 @@ private fun TamagotchiLcdViewport(
                   .size(width = sleepSpriteSize * 0.88f, height = 16.dp)
                   .offset(y = 2.dp),
               )
+            } else {
+              PixelPetGroundShadow(
+                elevationDp = 0f,
+                scaleX = behaviorPose.scaleX,
+                shadowColor = Color(0xFF060912),
+                modifier = Modifier
+                  .size(width = sleepSpriteSize * 0.72f, height = 14.dp)
+                  .offset(y = 2.dp),
+              )
             }
             Row(
               verticalAlignment = Alignment.Top,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              Box {
-                // Lights off: show only a vague dark outline silhouette of the sleeping pet
+              Box(
+                modifier = Modifier.clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = onPetTap,
+                ),
+              ) {
+                // Lights off: show only a vague dark outline silhouette with slow breathing animation
                 PixelPetSprite(
                   snapshot = snapshot,
                   actionBounce = false,
                   silhouette = true,
                   silhouetteColor = Color(0xFF1F273B),
+                  behaviorState = PetBehaviorState.SLEEPING,
+                  pose = behaviorPose,
                   modifier = Modifier
                     .size(sleepSpriteSize)
                     .alpha(0.72f)
@@ -2625,12 +2905,13 @@ private fun TamagotchiLcdViewport(
                   )
                 }
               }
-              Text(
-                text = "Zzz",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFF6D98E),
-                modifier = Modifier.padding(top = 12.dp),
+              PixelBehaviorEmote(
+                emote = PetEmote.SLEEP_ZZZ,
+                progress = behaviorPose.emoteProgress,
+                modifier = Modifier
+                  .padding(top = 6.dp)
+                  .size(34.dp)
+                  .testTag("lcd_sleep_zzz"),
               )
             }
           }
@@ -2657,38 +2938,54 @@ private fun TamagotchiLcdViewport(
             }
           }
 
+          // Square 64x64 monochrome LCD playfield centered inside the console bezel
           BoxWithConstraints(
             modifier = Modifier
-              .fillMaxSize()
-              .padding(horizontal = 10.dp, vertical = 18.dp),
+              .align(Alignment.Center)
+              .padding(vertical = 8.dp)
+              .aspectRatio(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .background(effectiveLcdBg)
+              .border(2.dp, lcdInk.copy(alpha = 0.72f), RoundedCornerShape(8.dp)),
           ) {
-            val density = LocalDensity.current
-            val spriteSize = when (snapshot.stage) {
-              EvolutionStage.BABY -> 114.dp
-              EvolutionStage.TEEN -> 126.dp
-              EvolutionStage.ADULT -> 136.dp
-              EvolutionStage.EGG -> 124.dp
+            val lcdSide = maxWidth
+            val lcdSidePx = with(density) { lcdSide.toPx() }
+            val cellPx = lcdSidePx / RETRO_LCD_GRID_SIZE
+            val floorHeight = lcdSide * (6f / RETRO_LCD_GRID_SIZE)
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(floorHeight)
+                .align(Alignment.BottomCenter)
+                .background(effectiveLcdFloor),
+            )
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .align(Alignment.BottomCenter)
+                .offset(y = -floorHeight)
+                .background(lcdInk.copy(alpha = 0.35f)),
+            )
+            RetroLcdGridOverlay(
+              inkColor = lcdInk,
+              gridSize = RETRO_LCD_GRID_SIZE,
+              modifier = Modifier.fillMaxSize(),
+            )
+
+            // 32x32 Baby Dog maps 1:1 to 32/64 (50%) of the square 64x64 monochrome LCD
+            val spriteGridCells = when (snapshot.stage) {
+              EvolutionStage.BABY -> 32
+              EvolutionStage.TEEN -> 36
+              EvolutionStage.ADULT -> 40
+              EvolutionStage.EGG -> 32
             }
-            val spritePx = with(density) { spriteSize.toPx() }
-            val maxXPx = with(density) { maxWidth.toPx() }
-            val sickSideMarginPx = if (snapshot.sick) with(density) { 26.dp.toPx() } else 0f
-            val poopReservePx = when (snapshot.poopCount.coerceIn(0, BalanceConfig.MAX_POOP_COUNT)) {
-              0 -> 0f
-              1 -> with(density) { 48.dp.toPx() }
-              2 -> with(density) { 80.dp.toPx() }
-              else -> with(density) { 88.dp.toPx() }
-            }
-            val sitterReservePx = if (sitterActive) with(density) { 54.dp.toPx() } else 0f
-            val maxTravelPx = (maxXPx - spritePx - poopReservePx - sitterReservePx - sickSideMarginPx * 2f)
-              .coerceAtLeast(0f)
-            val shiverXPx = when {
-              !snapshot.sick -> 0
-              sickShiverStep == 1 -> with(density) { (-1.5f).dp.toPx() }.roundToInt()
-              sickShiverStep == 2 -> with(density) { 1.5f.dp.toPx() }.roundToInt()
-              else -> 0
-            }
+            val spriteSize = lcdSide * (spriteGridCells.toFloat() / RETRO_LCD_GRID_SIZE)
+            val minGridX = -RETRO_LCD_OFFSCREEN_CELLS
+            val maxGridX = RETRO_LCD_GRID_SIZE - spriteGridCells + RETRO_LCD_OFFSCREEN_CELLS
+            val centerGridX = ((RETRO_LCD_GRID_SIZE - spriteGridCells) / 2).coerceAtLeast(0)
             val frameDuration = if (snapshot.sick) {
-              (speciesFrameDurationMillis(snapshot.species) * 1.7f).roundToInt()
+              (speciesFrameDurationMillis(snapshot.species) * 1.4f).roundToInt()
             } else {
               speciesFrameDurationMillis(snapshot.species)
             }
@@ -2696,27 +2993,34 @@ private fun TamagotchiLcdViewport(
             Box(
               modifier = Modifier
                 .align(Alignment.BottomStart)
+                .padding(bottom = floorHeight)
                 .offset {
-                  val wf = walkFractionProvider()
-                  val baseY = speciesYOffsetPx(
-                    species = snapshot.species,
-                    walkFraction = wf,
-                    densityScale = density.density,
-                  )
-                  val effectiveY = if (snapshot.sick) baseY * 0.18f else baseY
+                  val wf = if (snapshot.sick) 0.5f else walkFractionProvider().coerceIn(0f, 1f)
+                  val gridX = if (snapshot.sick) {
+                    centerGridX
+                  } else {
+                    (minGridX + (maxGridX - minGridX) * wf).roundToInt().coerceIn(minGridX, maxGridX)
+                  }
                   IntOffset(
-                    x = (sickSideMarginPx + maxTravelPx * wf).roundToInt() + shiverXPx,
-                    y = effectiveY.roundToInt(),
+                    x = (gridX * cellPx).roundToInt(),
+                    y = 0,
                   )
                 }
-                .size(spriteSize),
+                .size(spriteSize)
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = onPetTap,
+                )
+                .testTag("lcd_active_pet"),
             ) {
               if (snapshot.sick) {
                 PixelSickGroundShadow(
                   modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .size(width = spriteSize * 0.88f, height = 16.dp)
-                    .offset(y = 2.dp),
+                    .size(width = spriteSize * 0.80f, height = 10.dp)
+                    .offset(y = 2.dp)
+                    .alpha(0.35f),
                 )
               }
 
@@ -2725,8 +3029,26 @@ private fun TamagotchiLcdViewport(
                 actionBounce = actionBounce,
                 flipHorizontal = !walkingRight,
                 frameDurationMillis = frameDuration,
+                behaviorState = behaviorState,
+                pose = behaviorPose,
+                turnScaleX = turnScaleX,
+                isMoving = isActivelyWalking,
+                lcdInkColor = lcdInk,
+                monochromeLcd = true,
                 modifier = Modifier.fillMaxSize(),
               )
+
+              if (behaviorPose.emote != PetEmote.NONE) {
+                PixelBehaviorEmote(
+                  emote = behaviorPose.emote,
+                  progress = behaviorPose.emoteProgress,
+                  modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 6.dp, y = (-12).dp)
+                    .size(30.dp)
+                    .testTag("lcd_behavior_emote"),
+                )
+              }
 
               if (snapshot.sick) {
                 PixelSickWavyLines(
@@ -3702,6 +4024,68 @@ private fun SickThermometerWithDoses(
             .clip(CircleShape)
             .background(if (active) Color(0xFFFF6B6B) else Color(0xFF5A5266))
             .border(0.5.dp, Color(0xFF1A1622), CircleShape),
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Ultra-lightweight ambient lighting wash and 6 drifting motes/fireflies on a single Canvas.
+ * Keeps the existing habitat layout untouched while giving the room gentle living depth.
+ */
+@Composable
+private fun AmbientHabitatAtmosphere(
+  clockSec: Float,
+  lightsOff: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Canvas(modifier = modifier) {
+    val w = size.width
+    val h = size.height
+    if (lightsOff) {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF4C6399).copy(alpha = 0.16f), Color.Transparent),
+          center = Offset(w * 0.5f, h * 0.62f),
+          radius = w * 0.55f,
+        ),
+      )
+      // Gentle drifting moonlit motes
+      for (i in 0 until 5) {
+        val phase = clockSec * (0.28f + i * 0.07f) + i * 1.3f
+        val x = w * (0.14f + i * 0.18f) + sin(phase) * 10f * density
+        val y = h * (0.22f + (i % 3) * 0.18f) + sin(phase * 0.7f + i) * 7f * density
+        val twinkle = ((sin(phase * 1.8f) + 1f) * 0.5f)
+        drawCircle(
+          color = Color(0xFFF6D98E).copy(alpha = 0.10f + twinkle * 0.22f),
+          radius = (1.4f + twinkle * 1.1f) * density,
+          center = Offset(x, y),
+        )
+      }
+    } else {
+      // Soft diagonal sunbeam glow from top-right
+      drawRect(
+        brush = Brush.linearGradient(
+          colors = listOf(
+            Color(0xFFFFF8E1).copy(alpha = 0.16f),
+            Color.Transparent,
+            Color.Transparent,
+          ),
+          start = Offset(w * 0.92f, 0f),
+          end = Offset(w * 0.25f, h * 0.85f),
+        ),
+      )
+      // Subtle floating sunlit dust motes
+      for (i in 0 until 6) {
+        val phase = clockSec * (0.35f + i * 0.06f) + i * 1.1f
+        val x = w * (0.10f + i * 0.16f) + sin(phase * 0.8f) * 12f * density
+        val y = h * (0.16f + (i % 3) * 0.22f) + sin(phase) * 8f * density
+        val twinkle = ((sin(phase * 1.5f) + 1f) * 0.5f)
+        drawCircle(
+          color = Color(0xFFFFFBF2).copy(alpha = 0.14f + twinkle * 0.26f),
+          radius = (1.2f + twinkle * 1.0f) * density,
+          center = Offset(x, y),
         )
       }
     }

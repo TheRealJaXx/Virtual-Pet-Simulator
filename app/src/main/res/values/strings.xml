@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">PocketPal</string>
+    <string name="app_name">Pocket Pal Retro</string>
     <string name="sign_in_tagline">Cozy Retro Virtual Pet</string>
     <string name="sign_in_subtitle" formatted="false">Adopt, raise, and care for your retro pixel companion right in your pocket — 100% free to play.</string>
     <string name="sign_in_google_cta">Sign in with Google</string>

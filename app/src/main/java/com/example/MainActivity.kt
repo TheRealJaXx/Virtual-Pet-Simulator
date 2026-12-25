@@ -9,6 +9,7 @@ import com.example.ads.AdConsentManager
 import com.example.data.PetLocalCache
 import com.example.notifications.PetNotificationScheduler
 import com.example.ui.AppNavigation
+import com.example.ui.ProvidePetSpriteSheets
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -19,7 +20,9 @@ class MainActivity : ComponentActivity() {
     PetNotificationScheduler.cancelAllOnAppOpen(applicationContext)
     AdConsentManager.gatherConsent(this)
     setContent {
-      AppNavigation()
+      ProvidePetSpriteSheets {
+        AppNavigation()
+      }
     }
   }
 

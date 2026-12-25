@@ -10,10 +10,12 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.aistudio.pocketpal.shared.BalanceConfig
+import com.aistudio.pocketpal.shared.DogSpriteArt
 import com.aistudio.pocketpal.shared.EvolutionStage
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
 import com.aistudio.pocketpal.shared.PixelSpriteAtlas
+import com.aistudio.pocketpal.shared.ProceduralPetAnim
 import kotlin.math.roundToInt
 
 /**
@@ -576,24 +578,42 @@ object PocketPalConsoleRenderer {
     drawGroundShadow(canvas, cx, groundY, halfW = if (snap.stage == EvolutionStage.EGG) 24 else 38, pal)
 
     // Render pet sprite in crisp 4-shade monochrome LCD olive palette
-    val grid = PixelSpriteAtlas.baseGrid(
-      stage = snap.stage,
-      frame = 0,
-      sleeping = snap.sleeping,
-      species = snap.species,
-    )
-    val cellPx = if (grid.size <= 16) 4 else 3
     val petOffsetX = if (snap.poopCount >= 3) -8 else 0
-    drawMonochromePetGrid(
-      canvas = canvas,
-      grid = grid,
-      centerX = cx + petOffsetX,
-      bottomY = groundY,
-      cellPx = cellPx,
-      species = if (snap.stage == EvolutionStage.EGG) null else snap.species,
-      sleeping = snap.sleeping,
-      pal = pal,
-    )
+    if (snap.stage != EvolutionStage.EGG) {
+      val anim = when {
+        snap.sleeping -> ProceduralPetAnim.SLEEPING
+        snap.sick -> ProceduralPetAnim.SICK
+        snap.hunger < 40 -> ProceduralPetAnim.HUNGRY
+        else -> ProceduralPetAnim.IDLE_SITTING
+      }
+      drawMonochromeDogSprite(
+        canvas = canvas,
+        stage = snap.stage,
+        anim = anim,
+        centerX = cx + petOffsetX,
+        bottomY = groundY,
+        sleeping = snap.sleeping,
+        sick = snap.sick,
+        pal = pal,
+      )
+    } else {
+      val grid = PixelSpriteAtlas.baseGrid(
+        stage = snap.stage,
+        frame = 0,
+        sleeping = snap.sleeping,
+        species = snap.species,
+      )
+      drawMonochromePetGrid(
+        canvas = canvas,
+        grid = grid,
+        centerX = cx + petOffsetX,
+        bottomY = groundY,
+        cellPx = 4,
+        species = null,
+        sleeping = snap.sleeping,
+        pal = pal,
+      )
+    }
 
     // Up to 4 monochrome pixel poop sprites along fixed floor positions
     if (snap.poopCount > 0) {
@@ -678,6 +698,65 @@ object PocketPalConsoleRenderer {
     val nameTrim = snap.name.uppercase().take(7)
     val line = if (snap.stage == EvolutionStage.EGG) statusText else "$nameTrim $statusText"
     drawPixelText(canvas, line, cx, barTop + 3, scale = 1, color = pal.ink, centered = true)
+  }
+
+  private fun drawMonochromeDogSprite(
+    canvas: Canvas,
+    stage: EvolutionStage,
+    anim: ProceduralPetAnim,
+    centerX: Int,
+    bottomY: Int,
+    sleeping: Boolean,
+    sick: Boolean,
+    pal: LcdPalette,
+  ) {
+    val size = DogSpriteArt.SIZE
+    val px = DogSpriteArt.renderFrame(
+      stage = stage,
+      anim = anim,
+      frame = 0,
+      sick = sick,
+      silhouette = false,
+      showEmote = false,
+    )
+    val cellPx = 1.6f
+    val drawW = size * cellPx
+    val drawH = size * cellPx
+    val startX = centerX - drawW / 2f
+    val startY = bottomY - drawH + 10f
+    val p = Paint().apply { isAntiAlias = false; style = Paint.Style.FILL }
+
+    for (y in 0 until size) {
+      for (x in 0 until size) {
+        val c = px[y * size + x]
+        if (c == 0) continue
+        val monoColor = if (sleeping) {
+          val isEdge = x == 0 || x == size - 1 || y == 0 || y == size - 1 ||
+            px[y * size + x - 1] == 0 || px[y * size + x + 1] == 0 ||
+            px[(y - 1) * size + x] == 0 || px[(y + 1) * size + x] == 0
+          if (isEdge) pal.midDark else pal.shadow
+        } else {
+          val rr = (c ushr 16) and 0xFF
+          val gg = (c ushr 8) and 0xFF
+          val bb = c and 0xFF
+          val lum = 0.299f * rr + 0.587f * gg + 0.114f * bb
+          when {
+            lum < 72f -> pal.ink
+            lum < 145f -> pal.midDark
+            lum < 220f -> pal.midLight
+            else -> pal.lightest
+          }
+        }
+        p.color = monoColor
+        canvas.drawRect(
+          startX + x * cellPx,
+          startY + y * cellPx,
+          startX + (x + 1) * cellPx,
+          startY + (y + 1) * cellPx,
+          p,
+        )
+      }
+    }
   }
 
   private fun drawMonochromePetGrid(

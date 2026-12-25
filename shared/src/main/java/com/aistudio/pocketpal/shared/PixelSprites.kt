@@ -1,18 +1,36 @@
 package com.aistudio.pocketpal.shared
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Pixel grid legend (16x16 for Egg/Activity circles, 24x24 for Baby/Teen/Adult species):
@@ -215,12 +233,48 @@ object PixelSpriteAtlas {
     "................",
   )
 
+  private val poseFrameRegistry =
+    mutableMapOf<Triple<PetSpecies, EvolutionStage, PetBehaviorState>, List<List<String>>>()
+
+  /**
+   * Registers optional dedicated 32x32 sprite frames for a contextual behavior pose.
+   * When present, [PixelPetSprite] automatically uses these frames instead of the base walk cycle.
+   */
+  fun registerPoseFrames(
+    species: PetSpecies,
+    stage: EvolutionStage,
+    state: PetBehaviorState,
+    frames: List<List<String>>,
+  ) {
+    if (frames.isNotEmpty()) {
+      poseFrameRegistry[Triple(species, stage, state)] = frames
+    }
+  }
+
+  fun poseFrameOverride(
+    species: PetSpecies,
+    stage: EvolutionStage,
+    state: PetBehaviorState?,
+    frame: Int,
+  ): List<String>? {
+    if (state == null) return null
+    val frames = poseFrameRegistry[Triple(species, stage, state)] ?: return null
+    return frames[frame.mod(frames.size)]
+  }
+
+  fun hasDedicatedPoseFrames(
+    species: PetSpecies,
+    stage: EvolutionStage,
+    state: PetBehaviorState,
+  ): Boolean = poseFrameRegistry.containsKey(Triple(species, stage, state))
+
   fun baseGrid(
     stage: EvolutionStage,
     frame: Int,
     sleeping: Boolean,
     species: PetSpecies = PetSpecies.CAT,
     eggCrackLevel: Int = 0,
+    behaviorState: PetBehaviorState? = null,
   ): List<String> {
     val idx = if (sleeping) 1 else (frame % 2)
     if (stage == EvolutionStage.EGG) {
@@ -231,6 +285,7 @@ object PixelSpriteAtlas {
         else -> eggFrame1
       }
     }
+    poseFrameOverride(species, stage, behaviorState, frame)?.let { return it }
     return when (species) {
       PetSpecies.DOG -> when (stage) {
         EvolutionStage.BABY -> if (idx == 0) PetSpriteGridsA.dogBaby0 else PetSpriteGridsA.dogBaby1
@@ -938,6 +993,214 @@ object PixelSpriteAtlas {
   }
 }
 
+private object PetSpriteBitmapCache {
+  private const val MAX_ENTRIES = 64
+
+  private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
+      return size > MAX_ENTRIES
+    }
+  }
+
+  @Synchronized
+  fun getOrCreate(
+    key: String,
+    grid: List<String>,
+    overlay: List<String>?,
+    palette: SpeciesPalette,
+    species: PetSpecies,
+    stage: EvolutionStage,
+    sleeping: Boolean,
+    sick: Boolean,
+    silhouette: Boolean,
+    silhouetteArgb: Long,
+    accessoryColor: Long,
+    eyeBoxes: List<SpriteEyeBox>,
+    activeRowShift: Int,
+    shouldCloseEyes: Boolean,
+    eyeGazeX: Int,
+    flipHorizontal: Boolean,
+  ): ImageBitmap {
+    cache[key]?.let { return it }
+
+    val rows = grid.size
+    val cols = grid.firstOrNull()?.length ?: 16
+    val rawPixels = IntArray(rows * cols)
+    val useEyeMasks = eyeBoxes.isNotEmpty() && !silhouette && stage != EvolutionStage.EGG
+
+    for (r in 0 until rows) {
+      val rowStr = grid[r]
+      val overStr = overlay?.getOrNull(r)
+      val rowOut = r * cols
+      for (c in 0 until cols) {
+        val srcCol = if (flipHorizontal) (cols - 1 - c) else c
+        val baseCh = rowStr[srcCol]
+        val overCh = overStr?.getOrNull(srcCol) ?: '.'
+        var chosenCh = if (overCh != '.') overCh else baseCh
+
+        if (silhouette) {
+          rawPixels[rowOut + c] = if (baseCh != '.') silhouetteArgb.toInt() else 0
+        } else {
+          if (useEyeMasks && overCh == '.' && (baseCh == 'E' || baseCh == 'I')) {
+            val logicalRow = r - activeRowShift
+            val eye = eyeBoxes.firstOrNull {
+              logicalRow in it.r0..it.r1 && srcCol in it.c0..it.c1
+            }
+            if (eye != null) {
+              if (shouldCloseEyes) {
+                val lidRow = (eye.r0 + eye.r1) / 2
+                chosenCh = if (logicalRow == lidRow) 'O' else eye.lidChar
+              } else if (eyeGazeX != 0 && logicalRow == eye.r0) {
+                val gazeCol = if (flipHorizontal) -eyeGazeX else eyeGazeX
+                val targetCol = (if (gazeCol > 0) eye.c1 else eye.c0).coerceIn(eye.c0, eye.c1)
+                chosenCh = if (srcCol == targetCol) 'I' else 'E'
+              }
+            }
+          }
+
+          val rawArgb = PixelSpriteAtlas.resolvePixelArgb(
+            ch = chosenCh,
+            palette = palette,
+            sleeping = sleeping && eyeBoxes.isEmpty(),
+            accessoryColor = accessoryColor,
+            species = species,
+          )
+          val finalArgb = when {
+            rawArgb == null -> 0L
+            sick -> PixelSpriteAtlas.applySickTint(rawArgb, chosenCh)
+            else -> rawArgb
+          }
+          rawPixels[rowOut + c] = finalArgb.toInt()
+        }
+      }
+    }
+
+    val bitmap = Bitmap.createBitmap(rawPixels, cols, rows, Bitmap.Config.ARGB_8888).asImageBitmap()
+    cache[key] = bitmap
+    return bitmap
+  }
+}
+
+/**
+ * Builds a smooth forward-then-reverse frame sequence without duplicating endpoints.
+ * Example: frameCount = 6 -> [0, 1, 2, 3, 4, 5, 4, 3, 2, 1].
+ */
+fun pingPongSequence(frameCount: Int): IntArray {
+  if (frameCount <= 1) return intArrayOf(0)
+  if (frameCount == 2) return intArrayOf(0, 1)
+  val total = frameCount * 2 - 2
+  return IntArray(total) { i ->
+    if (i < frameCount) i else total - i
+  }
+}
+
+enum class PetSheetAnim(val row: Int, val frameSequence: IntArray) {
+  WALK(row = 0, frameSequence = intArrayOf(0, 1, 2, 3)),
+  HAPPY_JUMP(row = 1, frameSequence = pingPongSequence(3)),
+  HUNGRY(row = 2, frameSequence = pingPongSequence(3)),
+  SICK(row = 3, frameSequence = pingPongSequence(3)),
+  IDLE_SITTING(row = 4, frameSequence = pingPongSequence(4)),
+}
+
+data class PetSpriteSheetSpec(
+  val bitmap: ImageBitmap,
+  val cellWidth: Int,
+  val cellHeight: Int,
+  val columns: Int = 4,
+  val rows: Int = 5,
+  val animSequences: Map<PetSheetAnim, IntArray> = emptyMap(),
+  val sleepRow: Int = PetSheetAnim.SICK.row,
+  val sleepFrameCol: Int = 2,
+  val crispPixelArt: Boolean = false,
+  val monochromeInk: Boolean = false,
+  val selectSheet: PetSpriteSheetSpec? = null,
+) {
+  fun sequenceFor(anim: PetSheetAnim): IntArray = animSequences[anim] ?: anim.frameSequence
+}
+
+val LocalPetSpriteSheetProvider =
+  staticCompositionLocalOf<((PetSpecies, EvolutionStage) -> PetSpriteSheetSpec?)?> { null }
+
+fun resolvePetSheetAnim(
+  snapshot: PetSnapshot,
+  behaviorState: PetBehaviorState?,
+  actionBounce: Boolean,
+  isMoving: Boolean = (behaviorState == PetBehaviorState.IDLE_WALK),
+): PetSheetAnim {
+  return when {
+    snapshot.sick -> PetSheetAnim.SICK
+    snapshot.sleeping -> PetSheetAnim.SICK
+    actionBounce -> PetSheetAnim.HAPPY_JUMP
+    behaviorState == PetBehaviorState.PLAYING ||
+      behaviorState == PetBehaviorState.GREETING ||
+      behaviorState == PetBehaviorState.REACTING -> PetSheetAnim.HAPPY_JUMP
+    snapshot.hunger < 40 -> PetSheetAnim.HUNGRY
+    behaviorState == PetBehaviorState.IDLE_WALK && isMoving -> PetSheetAnim.WALK
+    else -> PetSheetAnim.IDLE_SITTING
+  }
+}
+
+private object ProceduralPetBitmapCache {
+  private const val MAX_ENTRIES = 96
+
+  private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
+      return size > MAX_ENTRIES
+    }
+  }
+
+  @Synchronized
+  fun getOrCreateDog(
+    key: String,
+    stage: EvolutionStage,
+    anim: ProceduralPetAnim,
+    frame: Int,
+    sick: Boolean,
+    silhouette: Boolean,
+    silhouetteArgb: Int,
+    flipHorizontal: Boolean,
+    eyesClosedOverride: Boolean,
+    eyeGazeX: Int,
+  ): ImageBitmap {
+    cache[key]?.let { return it }
+    val pixels = DogSpriteArt.renderFrame(
+      stage = stage,
+      anim = anim,
+      frame = frame,
+      sick = sick,
+      silhouette = silhouette,
+      silhouetteArgb = silhouetteArgb,
+      flipHorizontal = flipHorizontal,
+      eyesClosedOverride = eyesClosedOverride,
+      eyeGazeX = eyeGazeX,
+      showEmote = false,
+    )
+    val bitmap = Bitmap.createBitmap(pixels, DogSpriteArt.SIZE, DogSpriteArt.SIZE, Bitmap.Config.ARGB_8888)
+      .asImageBitmap()
+    cache[key] = bitmap
+    return bitmap
+  }
+}
+
+fun resolveProceduralPetAnim(
+  snapshot: PetSnapshot,
+  behaviorState: PetBehaviorState?,
+  actionBounce: Boolean,
+  isMoving: Boolean = (behaviorState == PetBehaviorState.IDLE_WALK),
+): ProceduralPetAnim {
+  return when {
+    snapshot.sleeping -> ProceduralPetAnim.SLEEPING
+    snapshot.sick -> ProceduralPetAnim.SICK
+    actionBounce -> ProceduralPetAnim.HAPPY_JUMP
+    behaviorState == PetBehaviorState.PLAYING ||
+      behaviorState == PetBehaviorState.GREETING ||
+      behaviorState == PetBehaviorState.REACTING -> ProceduralPetAnim.HAPPY_JUMP
+    snapshot.hunger < 40 -> ProceduralPetAnim.HUNGRY
+    behaviorState == PetBehaviorState.IDLE_WALK && isMoving -> ProceduralPetAnim.WALK
+    else -> ProceduralPetAnim.IDLE_SITTING
+  }
+}
+
 @Composable
 fun PixelPetSprite(
   snapshot: PetSnapshot,
@@ -948,13 +1211,388 @@ fun PixelPetSprite(
   frameDurationMillis: Int = 700,
   silhouette: Boolean = false,
   silhouetteColor: Color = Color(0xFF3E4452),
+  behaviorState: PetBehaviorState? = null,
+  pose: PetPoseTransform = PetPoseTransform(),
+  turnScaleX: Float = 1f,
+  isMoving: Boolean = (behaviorState == PetBehaviorState.IDLE_WALK),
+  isSelectScreen: Boolean = false,
+  lcdInkColor: Color = Color(0xFF1D2418),
+  monochromeLcd: Boolean = false,
 ) {
+  val effectiveFrameDurationMs = (frameDurationMillis * pose.frameDurationMultiplier)
+    .roundToInt()
+    .coerceIn(180, 2_200)
+
+  val sheetProvider = LocalPetSpriteSheetProvider.current
+  val sheetSpec = if (snapshot.stage != EvolutionStage.EGG) {
+    sheetProvider?.invoke(snapshot.species, snapshot.stage)
+  } else {
+    null
+  }
+
+  if (sheetSpec != null) {
+    val sheetAnim = resolvePetSheetAnim(
+      snapshot = snapshot,
+      behaviorState = behaviorState,
+      actionBounce = actionBounce,
+      isMoving = isMoving,
+    )
+    // If this species defines a dedicated select/idle sheet (e.g., Baby Dog 2-frame front-facing sheet),
+    // use it on the virtual pet select screen and for stationary non-walk states so art stays 100% consistent.
+    val useSelectSheet = sheetSpec.selectSheet != null && (isSelectScreen || sheetAnim != PetSheetAnim.WALK)
+    val activeSheet = if (useSelectSheet) sheetSpec.selectSheet!! else sheetSpec
+    val activeAnim = if (isSelectScreen) PetSheetAnim.IDLE_SITTING else sheetAnim
+    val sequence = activeSheet.sequenceFor(activeAnim)
+    val isSixColSheet = activeSheet.columns >= 6
+    val stepDurationMs = when {
+      isSelectScreen -> 420f
+      activeAnim == PetSheetAnim.WALK && activeSheet.crispPixelArt -> (effectiveFrameDurationMs / 4.2f).coerceIn(115f, 180f)
+      activeAnim == PetSheetAnim.WALK -> if (isSixColSheet) (effectiveFrameDurationMs / 6.0f).coerceIn(95f, 145f) else (effectiveFrameDurationMs / 3.2f).coerceIn(135f, 260f)
+      activeAnim == PetSheetAnim.HAPPY_JUMP && activeSheet.crispPixelArt -> 170f
+      activeAnim == PetSheetAnim.HAPPY_JUMP -> if (isSixColSheet) 105f else 150f
+      activeAnim == PetSheetAnim.HUNGRY -> if (isSixColSheet) 300f else 360f
+      activeAnim == PetSheetAnim.SICK -> if (isSixColSheet) 360f else 480f
+      else -> if (isSixColSheet) 380f else 460f
+    }
+    val currentStepDurationMs by rememberUpdatedState(stepDurationMs)
+    var framePos by remember(activeAnim, useSelectSheet, snapshot.species, snapshot.stage) { mutableFloatStateOf(0f) }
+    LaunchedEffect(activeAnim, useSelectSheet, silhouette, snapshot.sleeping, sequence.size) {
+      if (silhouette || snapshot.sleeping || sequence.size <= 1) {
+        framePos = 0f
+      } else {
+        framePos = 0f
+        var lastNanos = 0L
+        val seqLen = sequence.size.toFloat()
+        while (true) {
+          withFrameNanos { nowNanos ->
+            if (lastNanos == 0L) {
+              lastNanos = nowNanos
+            } else {
+              val dtMs = ((nowNanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+              lastNanos = nowNanos
+              framePos = (framePos + dtMs / currentStepDurationMs.coerceAtLeast(1f)) % seqLen
+            }
+          }
+        }
+      }
+    }
+    val curSeqIdx = floor(framePos).toInt().coerceIn(0, sequence.size - 1)
+    val cyclePhase = (framePos / sequence.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val isStaticSprite = silhouette || snapshot.sleeping || sequence.size <= 1
+
+    val frameRow = if (snapshot.sleeping) {
+      activeSheet.sleepRow
+    } else {
+      activeAnim.row.coerceIn(0, (activeSheet.rows - 1).coerceAtLeast(0))
+    }
+    val curCol = if (snapshot.sleeping) {
+      activeSheet.sleepFrameCol.coerceIn(0, (activeSheet.columns - 1).coerceAtLeast(0))
+    } else {
+      sequence[curSeqIdx].coerceIn(0, (activeSheet.columns - 1).coerceAtLeast(0))
+    }
+    val spriteFilter = remember(silhouette, silhouetteColor, activeSheet.monochromeInk, lcdInkColor, monochromeLcd) {
+      when {
+        silhouette -> ColorFilter.tint(silhouetteColor, BlendMode.SrcIn)
+        activeSheet.monochromeInk -> ColorFilter.tint(lcdInkColor, BlendMode.SrcIn)
+        monochromeLcd -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        else -> null
+      }
+    }
+    val isSickVisual = !silhouette && snapshot.sick
+
+    Canvas(modifier = modifier) {
+      val drawSide = size.minDimension.coerceAtLeast(1f)
+      val drawW = drawSide
+      val drawH = drawSide
+      val startX = (size.width - drawW) / 2f
+      val startY = size.height - drawH
+
+      if (activeSheet.crispPixelArt) {
+        // Pure pixel-art retro mode: integer-snapped virtual-pixel hop, zero rotation blur, zero fractional scale smear.
+        val cellPx = (drawSide / activeSheet.cellWidth.coerceAtLeast(1).toFloat()).coerceAtLeast(1f)
+        val snapYCells = when {
+          isStaticSprite || isSickVisual || isSelectScreen -> 0
+          activeAnim == PetSheetAnim.HAPPY_JUMP -> {
+            val arc = sin(cyclePhase * PI.toFloat())
+            -(arc * 4f).roundToInt()
+          }
+          activeAnim == PetSheetAnim.WALK -> if (curSeqIdx % 2 == 1) -1 else 0
+          else -> 0
+        }
+        val extraHopCells = if (actionBounce && !isSickVisual) -2 else 0
+        val tyPx = (snapYCells + extraHopCells) * cellPx
+        val dirFlip = if (flipHorizontal && !useSelectSheet) -1f else 1f
+        val pivot = Offset(x = size.width / 2f, y = size.height)
+        val dstOffset = IntOffset(startX.roundToInt(), startY.roundToInt())
+        val dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+        val cellSize = IntSize(activeSheet.cellWidth, activeSheet.cellHeight)
+
+        withTransform({
+          translate(left = 0f, top = tyPx)
+          if (dirFlip < 0f) {
+            scale(scaleX = -1f, scaleY = 1f, pivot = pivot)
+          }
+        }) {
+          drawImage(
+            image = activeSheet.bitmap,
+            srcOffset = IntOffset(curCol * activeSheet.cellWidth, frameRow * activeSheet.cellHeight),
+            srcSize = cellSize,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            filterQuality = FilterQuality.None,
+            colorFilter = spriteFilter,
+          )
+        }
+        return@Canvas
+      }
+
+      val yHopOffset = if (actionBounce && !isSickVisual) -drawSide * 0.03f else 0f
+      val adjustedStartY = startY + yHopOffset
+      val twoPi = (2.0 * PI).toFloat()
+      var secTyDp = 0f
+      var secSx = 1f
+      var secSy = 1f
+      var secRotDeg = 0f
+      if (!isStaticSprite) {
+        when (activeAnim) {
+          PetSheetAnim.WALK -> {
+            val bounce = abs(sin(cyclePhase * twoPi))
+            secTyDp = -bounce * 2.2f
+            secSy = 1f + (bounce - 0.5f) * 0.028f
+            secSx = 1f - (bounce - 0.5f) * 0.020f
+            secRotDeg = sin(cyclePhase * twoPi) * 1.5f
+          }
+          PetSheetAnim.HAPPY_JUMP -> {
+            when {
+              cyclePhase < 0.16f -> {
+                val u = cyclePhase / 0.16f
+                val c = sin(u * PI.toFloat() * 0.5f)
+                secSy = 1f - 0.07f * c
+                secSx = 1f + 0.055f * c
+              }
+              cyclePhase < 0.74f -> {
+                val u = (cyclePhase - 0.16f) / 0.58f
+                val arc = sin(u * PI.toFloat())
+                secTyDp = -arc * 6.5f
+                val stretch = sin(u * twoPi) * 0.025f
+                secSy = 1f + 0.035f * arc + stretch
+                secSx = 1f - 0.022f * arc - stretch * 0.7f
+              }
+              else -> {
+                val u = (cyclePhase - 0.74f) / 0.26f
+                val land = sin(u * PI.toFloat())
+                secSy = 1f - 0.06f * land
+                secSx = 1f + 0.045f * land
+              }
+            }
+          }
+          PetSheetAnim.HUNGRY -> {
+            val breath = sin(cyclePhase * twoPi)
+            secSy = 1f + breath * 0.018f
+            secSx = 1f - breath * 0.012f
+            secRotDeg = breath * 1.1f
+          }
+          PetSheetAnim.SICK -> {
+            val breath = sin(cyclePhase * twoPi)
+            secSy = 1f + breath * 0.022f
+            secSx = 1f - breath * 0.015f
+          }
+          PetSheetAnim.IDLE_SITTING -> {
+            val breath = sin(cyclePhase * twoPi)
+            secSy = 1f + breath * 0.018f
+            secSx = 1f - breath * 0.012f
+          }
+        }
+      }
+
+      val pivot = Offset(x = size.width / 2f, y = size.height)
+      val txPx = if (isSickVisual) 0f else pose.translationXDp * density
+      val tyPx = if (isSickVisual) 0f else (pose.translationYDp + secTyDp) * density
+      val rotDeg = if (silhouette || isSickVisual) 0f else (pose.rotationDeg * 0.35f + secRotDeg).coerceIn(-6f, 6f)
+      val dirFlip = if (flipHorizontal) -1f else 1f
+      val effectiveTurnX = if (isSickVisual) 1f else turnScaleX.coerceIn(0.28f, 1.04f)
+      val sx = dirFlip * ((pose.scaleX * secSx).coerceIn(0.92f, 1.08f) * effectiveTurnX)
+      val sy = (pose.scaleY * secSy).coerceIn(0.91f, 1.08f)
+      val dstOffset = IntOffset(startX.roundToInt(), adjustedStartY.roundToInt())
+      val dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+      val cellSize = IntSize(activeSheet.cellWidth, activeSheet.cellHeight)
+
+      withTransform({
+        translate(left = txPx, top = tyPx)
+        scale(scaleX = sx, scaleY = sy, pivot = pivot)
+        if (rotDeg != 0f) {
+          rotate(degrees = rotDeg, pivot = pivot)
+        }
+      }) {
+        drawImage(
+          image = activeSheet.bitmap,
+          srcOffset = IntOffset(curCol * activeSheet.cellWidth, frameRow * activeSheet.cellHeight),
+          srcSize = cellSize,
+          dstOffset = dstOffset,
+          dstSize = dstSize,
+          filterQuality = FilterQuality.Medium,
+          colorFilter = spriteFilter,
+        )
+      }
+    }
+    return
+  }
+
+  // Pure-Kotlin procedural 64x64 pixel-art Dog fallback for stages without a registered sprite sheet yet
+  if (snapshot.stage != EvolutionStage.EGG) {
+    val anim = resolveProceduralPetAnim(
+      snapshot = snapshot,
+      behaviorState = behaviorState,
+      actionBounce = actionBounce,
+      isMoving = isMoving,
+    )
+    val frameSequence = remember(anim) {
+      when (anim) {
+        ProceduralPetAnim.WALK,
+        ProceduralPetAnim.HAPPY_JUMP,
+        -> intArrayOf(0, 1, 2, 3)
+        ProceduralPetAnim.HUNGRY,
+        ProceduralPetAnim.SICK,
+        ProceduralPetAnim.IDLE_SITTING,
+        ProceduralPetAnim.SLEEPING,
+        -> pingPongSequence(4)
+      }
+    }
+    val stepDurationMs = when (anim) {
+      ProceduralPetAnim.WALK -> (effectiveFrameDurationMs / 3.4f).coerceIn(120f, 200f)
+      ProceduralPetAnim.HAPPY_JUMP -> 120f
+      ProceduralPetAnim.HUNGRY -> 280f
+      ProceduralPetAnim.SICK -> 360f
+      ProceduralPetAnim.IDLE_SITTING -> 380f
+      ProceduralPetAnim.SLEEPING -> 580f
+    }
+    val currentProcStepDurationMs by rememberUpdatedState(stepDurationMs)
+    var framePos by remember(anim, snapshot.stage) { mutableFloatStateOf(0f) }
+    LaunchedEffect(anim, silhouette, frameSequence.size) {
+      if (silhouette || frameSequence.size <= 1) {
+        framePos = 0f
+      } else {
+        framePos = 0f
+        var lastNanos = 0L
+        val seqLen = frameSequence.size.toFloat()
+        while (true) {
+          withFrameNanos { nowNanos ->
+            if (lastNanos == 0L) {
+              lastNanos = nowNanos
+            } else {
+              val dtMs = ((nowNanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+              lastNanos = nowNanos
+              framePos = (framePos + dtMs / currentProcStepDurationMs.coerceAtLeast(1f)) % seqLen
+            }
+          }
+        }
+      }
+    }
+    val curSeqIdx = floor(framePos).toInt().coerceIn(0, frameSequence.size - 1)
+    val cyclePhase = (framePos / frameSequence.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val frameIdx = frameSequence[curSeqIdx]
+    val silhouetteArgb = remember(silhouetteColor) {
+      val a = (silhouetteColor.alpha * 255f).roundToInt() and 0xFF
+      val r = (silhouetteColor.red * 255f).roundToInt() and 0xFF
+      val g = (silhouetteColor.green * 255f).roundToInt() and 0xFF
+      val b = (silhouetteColor.blue * 255f).roundToInt() and 0xFF
+      (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+    val isSickVisual = !silhouette && snapshot.sick
+    val cacheKey = "dog_${snapshot.stage.name}_${anim.name}_f${frameIdx}_" +
+      "sk${isSickVisual}_sh${silhouette}_${silhouetteArgb}_fl${flipHorizontal}_" +
+      "ec${pose.eyesClosed}_gx${pose.eyeGazeX}"
+    val bitmap = remember(cacheKey) {
+      ProceduralPetBitmapCache.getOrCreateDog(
+        key = cacheKey,
+        stage = snapshot.stage,
+        anim = anim,
+        frame = frameIdx,
+        sick = isSickVisual,
+        silhouette = silhouette,
+        silhouetteArgb = silhouetteArgb,
+        flipHorizontal = flipHorizontal,
+        eyesClosedOverride = pose.eyesClosed,
+        eyeGazeX = pose.eyeGazeX,
+      )
+    }
+
+    val monoFilter = remember(monochromeLcd, silhouette) {
+      if (monochromeLcd && !silhouette) {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+      } else null
+    }
+
+    Canvas(modifier = modifier) {
+      val drawSide = size.minDimension.coerceAtLeast(1f)
+      val startX = (size.width - drawSide) / 2f
+      val startY = size.height - drawSide
+      val twoPi = (2.0 * PI).toFloat()
+      var secTyDp = 0f
+      var secSx = 1f
+      var secSy = 1f
+      var secRotDeg = 0f
+      if (!silhouette) {
+        when (anim) {
+          ProceduralPetAnim.WALK -> {
+            val bounce = abs(sin(cyclePhase * twoPi))
+            secTyDp = -bounce * 1.8f
+            secRotDeg = sin(cyclePhase * twoPi) * 1.2f
+          }
+          ProceduralPetAnim.HAPPY_JUMP -> {
+            val arc = sin(cyclePhase * PI.toFloat())
+            secTyDp = -arc * 4.5f
+            secSy = 1f + 0.03f * arc
+            secSx = 1f - 0.02f * arc
+          }
+          ProceduralPetAnim.SICK -> {
+            val breath = sin(cyclePhase * twoPi)
+            secSy = 1f + breath * 0.022f
+            secSx = 1f - breath * 0.015f
+          }
+          ProceduralPetAnim.HUNGRY,
+          ProceduralPetAnim.IDLE_SITTING,
+          ProceduralPetAnim.SLEEPING,
+          -> {
+            val breath = sin(cyclePhase * twoPi)
+            secSy = 1f + breath * 0.018f
+            secSx = 1f - breath * 0.012f
+          }
+        }
+      }
+      val pivot = Offset(x = size.width / 2f, y = size.height)
+      val txPx = if (isSickVisual) 0f else pose.translationXDp * density
+      val tyPx = if (isSickVisual) 0f else (pose.translationYDp + secTyDp) * density
+      val rotDeg = if (silhouette || isSickVisual) 0f else (pose.rotationDeg * 0.40f + secRotDeg).coerceIn(-6f, 6f)
+      val effectiveTurnX = if (isSickVisual) 1f else turnScaleX.coerceIn(0.28f, 1.04f)
+      val sx = (pose.scaleX * secSx).coerceIn(0.93f, 1.07f) * effectiveTurnX
+      val sy = (pose.scaleY * secSy).coerceIn(0.92f, 1.07f)
+
+      withTransform({
+        translate(left = txPx, top = tyPx)
+        scale(scaleX = sx, scaleY = sy, pivot = pivot)
+        if (rotDeg != 0f) {
+          rotate(degrees = rotDeg, pivot = pivot)
+        }
+      }) {
+        drawImage(
+          image = bitmap,
+          dstOffset = IntOffset(startX.roundToInt(), startY.roundToInt()),
+          dstSize = IntSize(drawSide.roundToInt().coerceAtLeast(1), drawSide.roundToInt().coerceAtLeast(1)),
+          filterQuality = FilterQuality.None,
+          colorFilter = monoFilter,
+        )
+      }
+    }
+    return
+  }
+
   var animatedFrame by remember { mutableIntStateOf(0) }
-  LaunchedEffect(frameDurationMillis, actionBounce, silhouette) {
+  LaunchedEffect(effectiveFrameDurationMs, actionBounce, silhouette) {
     if (actionBounce || silhouette) {
       animatedFrame = 0
     } else {
-      val halfPeriodMs = (frameDurationMillis / 2L).coerceAtLeast(120L)
+      val halfPeriodMs = (effectiveFrameDurationMs / 2L).coerceAtLeast(110L)
       while (true) {
         delay(halfPeriodMs)
         animatedFrame = 1 - animatedFrame
@@ -969,7 +1607,10 @@ fun PixelPetSprite(
     sleeping = snapshot.sleeping,
     species = snapshot.species,
     eggCrackLevel = eggCrackLevel,
+    behaviorState = behaviorState,
   )
+  val hasDedicatedPose = behaviorState != null &&
+    PixelSpriteAtlas.hasDedicatedPoseFrames(snapshot.species, snapshot.stage, behaviorState)
   val overlay = if (!silhouette && snapshot.stage != EvolutionStage.EGG) {
     PixelSpriteAtlas.accessoryOverlay(snapshot.equippedAccessoryId)
   } else null
@@ -977,6 +1618,57 @@ fun PixelPetSprite(
     ?: 0xFFE06D53
 
   val isSickVisual = !silhouette && snapshot.sick && snapshot.stage != EvolutionStage.EGG
+  val eyeBoxes = remember(snapshot.species, snapshot.stage, hasDedicatedPose, silhouette) {
+    if (silhouette || hasDedicatedPose || snapshot.stage == EvolutionStage.EGG) {
+      emptyList()
+    } else {
+      PetSpeciesTraits.eyeBoxes(snapshot.species, snapshot.stage)
+    }
+  }
+  val frame1Shift = remember(snapshot.species) {
+    PetSpeciesTraits.forSpecies(snapshot.species).frame1RowShift
+  }
+  val activeRowShift = if (frame == 1 && !snapshot.sleeping) frame1Shift else 0
+  val shouldCloseEyes = pose.eyesClosed || snapshot.sleeping
+  val silhouetteArgb = remember(silhouetteColor) {
+    val a = (silhouetteColor.alpha * 255f).roundToInt().toLong() and 0xFFL
+    val r = (silhouetteColor.red * 255f).roundToInt().toLong() and 0xFFL
+    val g = (silhouetteColor.green * 255f).roundToInt().toLong() and 0xFFL
+    val b = (silhouetteColor.blue * 255f).roundToInt().toLong() and 0xFFL
+    (a shl 24) or (r shl 16) or (g shl 8) or b
+  }
+
+  val cacheKey = "${snapshot.species.name}_${snapshot.stage.name}_${snapshot.speciesPalette.name}_" +
+    "f${frame}_c${eggCrackLevel}_sl${snapshot.sleeping}_sk${isSickVisual}_" +
+    "sh${silhouette}_${silhouetteArgb}_acc${snapshot.equippedAccessoryId}_" +
+    "ec${shouldCloseEyes}_gx${pose.eyeGazeX}_fl${flipHorizontal}_bh${if (hasDedicatedPose) behaviorState.name else "B"}"
+
+  val cachedBitmap = remember(cacheKey) {
+    PetSpriteBitmapCache.getOrCreate(
+      key = cacheKey,
+      grid = grid,
+      overlay = overlay,
+      palette = snapshot.speciesPalette,
+      species = snapshot.species,
+      stage = snapshot.stage,
+      sleeping = snapshot.sleeping,
+      sick = isSickVisual,
+      silhouette = silhouette,
+      silhouetteArgb = silhouetteArgb,
+      accessoryColor = accessoryColor,
+      eyeBoxes = eyeBoxes,
+      activeRowShift = activeRowShift,
+      shouldCloseEyes = shouldCloseEyes,
+      eyeGazeX = pose.eyeGazeX,
+      flipHorizontal = flipHorizontal,
+    )
+  }
+
+  val eggMonoFilter = remember(monochromeLcd, silhouette) {
+    if (monochromeLcd && !silhouette) {
+      ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    } else null
+  }
 
   Canvas(modifier = modifier) {
     val rows = grid.size
@@ -985,48 +1677,38 @@ fun PixelPetSprite(
     // Slightly slumped/flattened posture when sick so the pet looks weak & tired.
     val cellX = if (isSickVisual) baseCell * 1.03f else baseCell
     val cellY = if (isSickVisual) baseCell * 0.90f else baseCell
-    val startX = (size.width - cellX * cols) / 2f
+    val drawW = cellX * cols
+    val drawH = cellY * rows
+    val startX = (size.width - drawW) / 2f
     val yHopOffset = if (actionBounce && !isSickVisual) -baseCell * 0.8f else 0f
-    val startY = (size.height - cellY * rows) + yHopOffset
+    val startY = (size.height - drawH) + yHopOffset
 
-    for (r in 0 until rows) {
-      val rowStr = grid[r]
-      val overStr = overlay?.getOrNull(r)
-      for (c in 0 until cols) {
-        val srcCol = if (flipHorizontal) (cols - 1 - c) else c
-        val baseCh = rowStr[srcCol]
-        val overCh = overStr?.getOrNull(srcCol) ?: '.'
-        val chosenCh = if (overCh != '.') overCh else baseCh
-        if (silhouette) {
-          if (baseCh != '.') {
-            drawRect(
-              color = silhouetteColor,
-              topLeft = Offset(startX + c * cellX, startY + r * cellY),
-              size = Size(cellX + 0.5f, cellY + 0.5f),
-            )
-          }
-        } else {
-          val rawArgb = PixelSpriteAtlas.resolvePixelArgb(
-            ch = chosenCh,
-            palette = snapshot.speciesPalette,
-            sleeping = snapshot.sleeping,
-            accessoryColor = accessoryColor,
-            species = snapshot.species,
-          )
-          if (rawArgb != null) {
-            val finalArgb = if (isSickVisual) {
-              PixelSpriteAtlas.applySickTint(rawArgb, chosenCh)
-            } else {
-              rawArgb
-            }
-            drawRect(
-              color = Color(finalArgb),
-              topLeft = Offset(startX + c * cellX, startY + r * cellY),
-              size = Size(cellX + 0.5f, cellY + 0.5f),
-            )
-          }
-        }
+    val pivot = Offset(x = size.width / 2f, y = size.height)
+    val txPx = pose.translationXDp * density
+    val tyPx = pose.translationYDp * density
+    val rotDeg = if (silhouette) 0f else pose.rotationDeg
+    val sx = (pose.scaleX.coerceIn(0.82f, 1.18f) * turnScaleX.coerceIn(0.22f, 1.08f))
+    val sy = pose.scaleY.coerceIn(0.82f, 1.18f)
+    val filter = if (abs(rotDeg) > 0.1f || abs(sx - 1f) > 0.01f || abs(sy - 1f) > 0.01f) {
+      FilterQuality.Low
+    } else {
+      FilterQuality.None
+    }
+
+    withTransform({
+      translate(left = txPx, top = tyPx)
+      scale(scaleX = sx, scaleY = sy, pivot = pivot)
+      if (rotDeg != 0f) {
+        rotate(degrees = rotDeg, pivot = pivot)
       }
+    }) {
+      drawImage(
+        image = cachedBitmap,
+        dstOffset = IntOffset(startX.roundToInt(), startY.roundToInt()),
+        dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+        filterQuality = filter,
+        colorFilter = eggMonoFilter,
+      )
     }
   }
 }
@@ -1477,6 +2159,283 @@ fun PixelEggExplosionSprite(
         drawBlock(sx, sy, 1.1f, gold.copy(alpha = shardAlpha))
       }
     }
+  }
+}
+
+/**
+ * Lightweight 12x12 pixel-art micro-emotive indicator rendered alongside the pet
+ * during contextual idle and reactive behaviors (no bitmaps or heavy allocations).
+ */
+@Composable
+fun PixelBehaviorEmote(
+  emote: PetEmote,
+  progress: Float,
+  modifier: Modifier = Modifier,
+  tintOverride: Color? = null,
+) {
+  if (emote == PetEmote.NONE) return
+  val p = progress.coerceIn(0f, 1f)
+  val grid = when (emote) {
+    PetEmote.CURIOUS_QUESTION -> listOf(
+      "...OOOOOO...",
+      "..OYYYYYYO..",
+      "..OYO..OYO..",
+      "......OYYO..",
+      ".....OYYO...",
+      "....OYYO....",
+      "....OOOO....",
+      "............",
+      "....OOOO....",
+      "....OYYO....",
+      "....OOOO....",
+      "............",
+    )
+    PetEmote.ALERT_EXCLAIM -> listOf(
+      "....OOOO....",
+      "...OORROO...",
+      "...OORROO...",
+      "...OORROO...",
+      "....ORRO....",
+      "....ORRO....",
+      "....OOOO....",
+      "............",
+      "....OOOO....",
+      "....ORRO....",
+      "....OOOO....",
+      "............",
+    )
+    PetEmote.HAPPY_SPARKLE -> if (p < 0.5f) {
+      listOf(
+        ".....Y......",
+        "....YYY.....",
+        ".....Y..W...",
+        "..W....WWW..",
+        ".WWW....W...",
+        "..W.........",
+        ".......Y....",
+        "......YYY...",
+        ".......Y....",
+        "............",
+        "............",
+        "............",
+      )
+    } else {
+      listOf(
+        "..Y.........",
+        ".YYY...W....",
+        "..Y...WWW...",
+        ".......W....",
+        ".........Y..",
+        "........YYY.",
+        ".........Y..",
+        "....W.......",
+        "...WWW......",
+        "....W.......",
+        "............",
+        "............",
+      )
+    }
+    PetEmote.HEART -> listOf(
+      "............",
+      "..OOO..OOO..",
+      ".ORRROORRRO.",
+      "ORRWRRRRWRRO",
+      "ORRRRRRRRRRO",
+      ".ORRRRRRRRO.",
+      "..ORRRRRRO..",
+      "...ORRRRO...",
+      "....ORRO....",
+      ".....OO.....",
+      "............",
+      "............",
+    )
+    PetEmote.SCRATCH_LINES -> if (((p * 6f).toInt() % 2) == 0) {
+      listOf(
+        "..OO...OO...",
+        ".OO...OO....",
+        "OO...OO.....",
+        "............",
+        "...OO...OO..",
+        "..OO...OO...",
+        ".OO...OO....",
+        "............",
+        "............",
+        "............",
+        "............",
+        "............",
+      )
+    } else {
+      listOf(
+        "............",
+        "...OO...OO..",
+        "..OO...OO...",
+        ".OO...OO....",
+        "............",
+        "..OO...OO...",
+        ".OO...OO....",
+        "OO...OO.....",
+        "............",
+        "............",
+        "............",
+        "............",
+      )
+    }
+    PetEmote.SOUND_WAVE -> listOf(
+      "......OO....",
+      ".....OWWO...",
+      "...O..OOWO..",
+      "..OWO..OWO..",
+      "..OWO..OWO..",
+      "...O..OOWO..",
+      ".....OWWO...",
+      "......OO....",
+      "............",
+      "............",
+      "............",
+      "............",
+    )
+    PetEmote.SLEEP_ZZZ -> if (p < 0.5f) {
+      listOf(
+        "......YYYYY.",
+        ".........Y..",
+        "........Y...",
+        ".......Y....",
+        "......YYYYY.",
+        "............",
+        ".YYY........",
+        "...Y........",
+        "..Y.........",
+        ".YYY........",
+        "............",
+        "............",
+      )
+    } else {
+      listOf(
+        ".....YYYYY..",
+        "........Y...",
+        ".......Y....",
+        "......Y.....",
+        ".....YYYYY..",
+        "............",
+        "..YYY.......",
+        "....Y.......",
+        "...Y........",
+        "..YYY.......",
+        "............",
+        "............",
+      )
+    }
+    PetEmote.NONE -> emptyList()
+  }
+
+  val bobPx = if (emote == PetEmote.SLEEP_ZZZ) {
+    -p * 14f
+  } else {
+    -sin(p * Math.PI.toFloat()) * 7.5f
+  }
+  val popScale = if (emote == PetEmote.SLEEP_ZZZ) {
+    0.85f + p * 0.25f
+  } else if (p < 0.22f) {
+    val t = (p / 0.22f).coerceIn(0f, 1f)
+    val c1 = 1.70158f
+    val c3 = c1 + 1f
+    val tm1 = t - 1f
+    (1f + c3 * tm1 * tm1 * tm1 + c1 * tm1 * tm1).coerceIn(0.2f, 1.25f)
+  } else if (p > 0.82f) {
+    (1f - ((p - 0.82f) / 0.18f) * 0.35f).coerceIn(0.6f, 1f)
+  } else {
+    1f
+  }
+  val fadeAlpha = when {
+    emote == PetEmote.SLEEP_ZZZ -> (if (p < 0.16f) p / 0.16f else (1f - ((p - 0.70f).coerceAtLeast(0f) / 0.30f))).coerceIn(0f, 1f)
+    p < 0.12f -> p / 0.12f
+    p > 0.82f -> (1f - p) / 0.18f
+    else -> 1f
+  }
+
+  Canvas(modifier = modifier) {
+    val rows = grid.size
+    val cols = grid.firstOrNull()?.length ?: 12
+    val cell = (size.minDimension / maxOf(rows, cols)).coerceAtLeast(1f)
+    val startX = (size.width - cell * cols) / 2f
+    val startY = (size.height - cell * rows) / 2f + bobPx * density
+
+    withTransform({
+      scale(scaleX = popScale, scaleY = popScale, pivot = Offset(size.width / 2f, size.height / 2f))
+    }) {
+      for (r in 0 until rows) {
+        val rowStr = grid[r]
+        for (c in 0 until cols) {
+          val ch = rowStr[c]
+          if (ch == '.') continue
+          val baseColor = tintOverride ?: when (ch) {
+            'O' -> Color(0xFF1F1A24)
+            'Y' -> Color(0xFFF6D98E)
+            'R' -> Color(0xFFE85D66)
+            'W' -> Color(0xFFFFFBF2)
+            else -> Color(0xFFF6D98E)
+          }
+          drawRect(
+            color = baseColor.copy(alpha = baseColor.alpha * fadeAlpha),
+            topLeft = Offset(startX + c * cell, startY + r * cell),
+            size = Size(cell + 0.5f, cell + 0.5f),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Dynamic elliptical contact ground shadow that shrinks and softens as the pet hops upward,
+ * giving every jump, float, sit, and stretch physical weight on the habitat floor.
+ */
+@Composable
+fun PixelPetGroundShadow(
+  elevationDp: Float,
+  scaleX: Float = 1f,
+  modifier: Modifier = Modifier,
+  shadowColor: Color = Color(0xFF1F1A24),
+) {
+  val normHeight = (elevationDp / 24f).coerceIn(0f, 1f)
+  val wScale = ((1f - normHeight * 0.42f) * scaleX.coerceIn(0.85f, 1.15f)).coerceIn(0.45f, 1.2f)
+  val alpha = (0.28f * (1f - normHeight * 0.58f)).coerceIn(0.06f, 0.34f)
+  Canvas(modifier = modifier) {
+    val ovalW = size.width * wScale
+    val ovalH = size.height * (1f - normHeight * 0.25f)
+    val left = (size.width - ovalW) / 2f
+    val top = (size.height - ovalH) / 2f
+    drawOval(
+      color = shadowColor.copy(alpha = alpha),
+      topLeft = Offset(left, top),
+      size = Size(ovalW, ovalH),
+    )
+  }
+}
+
+/**
+ * Subtle twin pixel dust puffs shown beneath the pet's feet on hop takeoffs and landings.
+ */
+@Composable
+fun PixelLandingDustPuff(
+  progress: Float,
+  modifier: Modifier = Modifier,
+  dustColor: Color = Color(0xFFFFFBF2),
+) {
+  val p = progress.coerceIn(0f, 1f)
+  if (p <= 0.01f || p >= 0.99f) return
+  val spread = p * 22f
+  val rise = sin(p * Math.PI.toFloat()) * 6f
+  val alpha = (1f - p).coerceIn(0f, 1f) * 0.7f
+  val r = (1f - p * 0.55f) * 4.5f
+  Canvas(modifier = modifier) {
+    val cy = size.height * 0.72f - rise * density
+    val cx = size.width / 2f
+    val rPx = r * density
+    drawCircle(color = dustColor.copy(alpha = alpha), radius = rPx, center = Offset(cx - (14f + spread) * density, cy))
+    drawCircle(color = dustColor.copy(alpha = alpha), radius = rPx, center = Offset(cx + (14f + spread) * density, cy))
+    drawCircle(color = dustColor.copy(alpha = alpha * 0.65f), radius = rPx * 0.7f, center = Offset(cx - (8f + spread * 0.65f) * density, cy - 3f * density))
+    drawCircle(color = dustColor.copy(alpha = alpha * 0.65f), radius = rPx * 0.7f, center = Offset(cx + (8f + spread * 0.65f) * density, cy - 3f * density))
   }
 }
 

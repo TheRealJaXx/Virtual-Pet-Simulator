@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +55,8 @@ fun AlbumScreen(
 ) {
   BackHandler { onBack() }
 
-  val ownedSpeciesCount = PetSpecies.entries.count { album.hasEverOwned(it) }
+  val activeSpecies = remember { PetSpecies.availableEntries }
+  val ownedSpeciesCount = activeSpecies.count { album.hasEverOwned(it) }
   val ownedAccCount = AccessoryCatalog.items.count { it.id in album.unlockedAccessories }
   val ownedThemeCount = RoomThemeCatalog.themes.count { it.id in album.unlockedThemes || it.priceCoins == 0 }
 
@@ -85,17 +87,17 @@ fun AlbumScreen(
         Column(modifier = Modifier.weight(1f)) {
           Text("PocketPal Album", style = MaterialTheme.typography.headlineSmall)
           Text(
-            text = "$ownedSpeciesCount/${PetSpecies.entries.size} species • $ownedAccCount/${AccessoryCatalog.items.size} items • $ownedThemeCount/${RoomThemeCatalog.themes.size} rooms",
+            text = "$ownedSpeciesCount/${activeSpecies.size} species • $ownedAccCount/${AccessoryCatalog.items.size} items • $ownedThemeCount/${RoomThemeCatalog.themes.size} rooms",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
-      // 16 Species Collection Grid
+      // Active Species Collection Grid
       Text("Species Collection", style = MaterialTheme.typography.titleLarge)
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PetSpecies.entries.chunked(2).forEach { pair ->
+        activeSpecies.chunked(2).forEach { pair ->
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -150,6 +152,8 @@ fun AlbumScreen(
                       ),
                       silhouette = !owned,
                       silhouetteColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                      isSelectScreen = true,
+                      monochromeLcd = true,
                       modifier = Modifier.size(48.dp),
                     )
                   }
@@ -204,6 +208,8 @@ fun AlbumScreen(
                     equippedAccessoryId = retired.keptAccessoryId,
                   ),
                   frameDurationMillis = 1200,
+                  isSelectScreen = true,
+                  monochromeLcd = true,
                   modifier = Modifier.size(46.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {

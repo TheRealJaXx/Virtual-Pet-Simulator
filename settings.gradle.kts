@@ -22,7 +22,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PocketPal"
+rootProject.name = "Pocket Pal Retro"
 
 include(":shared")
 include(":app")

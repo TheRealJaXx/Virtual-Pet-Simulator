@@ -15,15 +15,27 @@ import com.aistudio.pocketpal.shared.GoalsEngine
 import com.aistudio.pocketpal.shared.GoalsState
 import com.aistudio.pocketpal.shared.MiniGameEngine
 import com.aistudio.pocketpal.shared.MiniGameQuota
+import com.aistudio.pocketpal.shared.PetBehaviorEngine
+import com.aistudio.pocketpal.shared.PetBehaviorState
 import com.aistudio.pocketpal.shared.PetCareAction
+import com.aistudio.pocketpal.shared.PetEmote
+import com.aistudio.pocketpal.shared.PetMoodTier
+import com.aistudio.pocketpal.shared.PetReactionKind
 import com.aistudio.pocketpal.shared.PetRequest
 import com.aistudio.pocketpal.shared.PetRequestEngine
 import com.aistudio.pocketpal.shared.PetRequestKind
 import com.aistudio.pocketpal.shared.PetSitterEngine
 import com.aistudio.pocketpal.shared.PetSnapshot
 import com.aistudio.pocketpal.shared.PetSpecies
+import com.aistudio.pocketpal.shared.PetPoseTransform
+import com.aistudio.pocketpal.shared.PetSpeciesTraits
+import com.aistudio.pocketpal.shared.DogSpriteArt
+import com.aistudio.pocketpal.shared.PetSheetAnim
 import com.aistudio.pocketpal.shared.PixelSpriteAtlas
+import com.aistudio.pocketpal.shared.ProceduralPetAnim
 import com.aistudio.pocketpal.shared.RoomThemeCatalog
+import com.aistudio.pocketpal.shared.resolvePetSheetAnim
+import com.aistudio.pocketpal.shared.resolveProceduralPetAnim
 import com.aistudio.pocketpal.shared.SitterHireMethod
 import com.aistudio.pocketpal.shared.StatDecayEngine
 import com.aistudio.pocketpal.shared.TamagotchiSelection
@@ -1080,6 +1092,261 @@ class ExampleUnitTest {
         now + EconomyConfig.REQUEST_DURATION_MILLIS,
       ),
     )
+  }
+
+  @Test
+  fun sickAndSleepingPetsNeverPerformEnergeticBehaviors() {
+    val sickPet = PetSnapshot(
+      species = PetSpecies.DOG,
+      stage = EvolutionStage.TEEN,
+      sick = true,
+      sleeping = false,
+      happiness = 90,
+      energy = 90,
+    )
+    assertEquals(PetMoodTier.SICK, PetBehaviorEngine.moodTier(sickPet))
+    for (i in 0 until 50) {
+      val roll = i / 50f
+      val decision = PetBehaviorEngine.selectNextBehavior(sickPet, PetBehaviorState.IDLE_WALK, roll, 0.5f)
+      assertFalse(
+        "Sick pet must not pick energetic state ${decision.state}",
+        decision.state in PetBehaviorEngine.energeticStates,
+      )
+    }
+    val sickGreeting = PetBehaviorEngine.greetingDecision(sickPet, 60_000L)
+    assertNotNull(sickGreeting)
+    assertFalse(sickGreeting!!.state in PetBehaviorEngine.energeticStates)
+    val sickReaction = PetBehaviorEngine.reactionDecision(sickPet, PetReactionKind.TAP)
+    assertNotNull(sickReaction)
+    assertFalse(sickReaction!!.state in PetBehaviorEngine.energeticStates)
+
+    val sleepingPet = sickPet.copy(sick = false, sleeping = true)
+    assertEquals(PetMoodTier.SLEEPING, PetBehaviorEngine.moodTier(sleepingPet))
+    for (i in 0 until 20) {
+      val decision = PetBehaviorEngine.selectNextBehavior(sleepingPet, PetBehaviorState.SLEEPING, i / 20f)
+      assertEquals(PetBehaviorState.SLEEPING, decision.state)
+      assertEquals(PetEmote.SLEEP_ZZZ, decision.emote)
+    }
+    assertNull(PetBehaviorEngine.greetingDecision(sleepingPet, 60_000L))
+    val sleepPose = PetBehaviorEngine.computePose(
+      state = PetBehaviorState.SLEEPING,
+      progress = 0.25f,
+      species = PetSpecies.CAT,
+      stage = EvolutionStage.ADULT,
+      mood = PetMoodTier.SLEEPING,
+      lookRight = true,
+    )
+    assertTrue(sleepPose.eyesClosed)
+    assertEquals(0f, sleepPose.rotationDeg, 0.001f)
+  }
+
+  @Test
+  fun happyPetsAreMoreEnergeticAndSpeciesTraitsStayDistinct() {
+    val happyTeen = PetSnapshot(
+      species = PetSpecies.DOG,
+      stage = EvolutionStage.TEEN,
+      happiness = 95,
+      energy = 90,
+      sick = false,
+      sleeping = false,
+    )
+    val unhappyAdult = happyTeen.copy(
+      stage = EvolutionStage.ADULT,
+      happiness = 20,
+      energy = 30,
+    )
+
+    var happyPlayCount = 0
+    var unhappyPlayCount = 0
+    for (i in 0 until 100) {
+      val roll = i / 100f
+      if (PetBehaviorEngine.selectNextBehavior(happyTeen, PetBehaviorState.IDLE_WALK, roll).state == PetBehaviorState.PLAYING) {
+        happyPlayCount++
+      }
+      if (PetBehaviorEngine.selectNextBehavior(unhappyAdult, PetBehaviorState.IDLE_WALK, roll).state == PetBehaviorState.PLAYING) {
+        unhappyPlayCount++
+      }
+    }
+    assertTrue("Happy teen ($happyPlayCount) must play more often than unhappy adult ($unhappyPlayCount)", happyPlayCount > unhappyPlayCount)
+
+    // Fish cannot scratch; turtle moves slower than mouse.
+    val fish = happyTeen.copy(species = PetSpecies.FISH)
+    assertFalse(PetSpeciesTraits.forSpecies(PetSpecies.FISH).canScratch)
+    for (i in 0 until 50) {
+      val decision = PetBehaviorEngine.selectNextBehavior(fish, PetBehaviorState.IDLE_WALK, i / 50f)
+      assertNotEquals("Fish must not scratch", PetBehaviorState.SCRATCHING, decision.state)
+    }
+    assertTrue(
+      PetSpeciesTraits.forSpecies(PetSpecies.TURTLE).walkDurationMs >
+        PetSpeciesTraits.forSpecies(PetSpecies.MOUSE).walkDurationMs,
+    )
+  }
+
+  @Test
+  fun allSpeciesHaveValidEyeBoxesWithin32x32Grid() {
+    for (species in PetSpecies.entries) {
+      for (stage in listOf(EvolutionStage.BABY, EvolutionStage.TEEN, EvolutionStage.ADULT)) {
+        val boxes = PetSpeciesTraits.eyeBoxes(species, stage)
+        assertTrue("Expected eye boxes for $species $stage", boxes.isNotEmpty())
+        for (box in boxes) {
+          assertTrue("$species $stage r0=${box.r0} out of bounds", box.r0 in 0..31)
+          assertTrue("$species $stage r1=${box.r1} out of bounds", box.r1 in box.r0..31)
+          assertTrue("$species $stage c0=${box.c0} out of bounds", box.c0 in 0..31)
+          assertTrue("$species $stage c1=${box.c1} out of bounds", box.c1 in box.c0..31)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun blendPoseInterpolatesSmoothlyBetweenBehaviors() {
+    val start = PetPoseTransform(scaleX = 1.0f, scaleY = 1.0f, rotationDeg = 0f, translationYDp = 0f)
+    val end = PetPoseTransform(scaleX = 1.08f, scaleY = 0.92f, rotationDeg = 8f, translationYDp = -10f)
+    val mid = PetBehaviorEngine.blendPose(start, end, 0.5f)
+    assertEquals(1.04f, mid.scaleX, 0.001f)
+    assertEquals(0.96f, mid.scaleY, 0.001f)
+    assertEquals(4f, mid.rotationDeg, 0.001f)
+    assertEquals(-5f, mid.translationYDp, 0.001f)
+  }
+
+  @Test
+  fun resolvePetSheetAnimMapsAllDogStates() {
+    val base = PetSnapshot(species = PetSpecies.DOG, stage = EvolutionStage.ADULT, hunger = 80)
+    assertEquals(PetSheetAnim.WALK, resolvePetSheetAnim(base, PetBehaviorState.IDLE_WALK, false, isMoving = true))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.IDLE_WALK, false, isMoving = false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.LOOKING_AROUND, false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.STRETCHING, false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.SCRATCHING, false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, null, false))
+    assertEquals(PetSheetAnim.HUNGRY, resolvePetSheetAnim(base.copy(hunger = 25), PetBehaviorState.IDLE_WALK, false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.SITTING, false))
+    assertEquals(PetSheetAnim.IDLE_SITTING, resolvePetSheetAnim(base, PetBehaviorState.BLINKING, false))
+    assertEquals(PetSheetAnim.HAPPY_JUMP, resolvePetSheetAnim(base, PetBehaviorState.PLAYING, false))
+    assertEquals(PetSheetAnim.HAPPY_JUMP, resolvePetSheetAnim(base, PetBehaviorState.IDLE_WALK, true))
+    assertEquals(PetSheetAnim.SICK, resolvePetSheetAnim(base.copy(sick = true), PetBehaviorState.PLAYING, true))
+    assertEquals(PetSheetAnim.SICK, resolvePetSheetAnim(base.copy(sleeping = true), PetBehaviorState.SLEEPING, false))
+    assertEquals(4, PetSheetAnim.WALK.frameSequence.size)
+    // Verify smooth ping-pong sequences (no endpoint duplication)
+    assertTrue(
+      intArrayOf(0, 1, 2, 3, 4, 5, 4, 3, 2, 1).contentEquals(
+        com.aistudio.pocketpal.shared.pingPongSequence(6)
+      )
+    )
+    assertTrue(
+      intArrayOf(0, 1, 2, 3, 2, 1).contentEquals(
+        com.aistudio.pocketpal.shared.pingPongSequence(4)
+      )
+    )
+    assertTrue(
+      intArrayOf(0, 1, 2, 1).contentEquals(PetSheetAnim.SICK.frameSequence)
+    )
+    // Happy Jump has 3 drawn frames bounced smoothly (0, 1, 2, 1)
+    assertTrue(PetSheetAnim.HAPPY_JUMP.frameSequence.all { it in 0..2 })
+    // Sick pets must never select IDLE_WALK or flip facing direction
+    val sickPet = base.copy(sick = true)
+    for (i in 0..20) {
+      val roll = i / 21f
+      val decision = PetBehaviorEngine.selectNextBehavior(sickPet, PetBehaviorState.SITTING, roll, roll)
+      assertNotEquals(PetBehaviorState.IDLE_WALK, decision.state)
+      assertFalse(decision.state in PetBehaviorEngine.energeticStates)
+      assertNull(decision.lookRight)
+    }
+  }
+
+  @Test
+  fun retroBabyDogSpriteSheetsAreExactCrispMonochrome32x32() {
+    val walkFile = java.io.File("src/main/res/drawable-nodpi/pet_dog_baby_walk.png")
+    assertTrue("Missing pet_dog_baby_walk.png at ${walkFile.absolutePath}", walkFile.exists())
+    val walkImg = javax.imageio.ImageIO.read(walkFile)
+    assertEquals(128, walkImg.width)
+    assertEquals(32, walkImg.height)
+    for (c in 0 until 4) {
+      var blackPx = 0
+      for (y in 0 until 32) {
+        for (x in 0 until 32) {
+          val argb = walkImg.getRGB(c * 32 + x, y)
+          val a = (argb ushr 24) and 0xFF
+          assertTrue("Walk frame $c must be pure 1-bit alpha (got $a)", a == 0 || a == 255)
+          if (a == 255) blackPx++
+        }
+      }
+      assertTrue("Walk frame $c must contain crisp puppy pixels ($blackPx)", blackPx > 150)
+    }
+
+    val selectFile = java.io.File("src/main/res/drawable-nodpi/pet_dog_baby_select.png")
+    assertTrue("Missing pet_dog_baby_select.png at ${selectFile.absolutePath}", selectFile.exists())
+    val selectImg = javax.imageio.ImageIO.read(selectFile)
+    assertEquals(64, selectImg.width)
+    assertEquals(32, selectImg.height)
+    for (c in 0 until 2) {
+      var blackPx = 0
+      for (y in 0 until 32) {
+        for (x in 0 until 32) {
+          val argb = selectImg.getRGB(c * 32 + x, y)
+          val a = (argb ushr 24) and 0xFF
+          assertTrue("Select frame $c must be pure 1-bit alpha (got $a)", a == 0 || a == 255)
+          if (a == 255) blackPx++
+        }
+      }
+      assertTrue("Select frame $c must contain crisp puppy pixels ($blackPx)", blackPx > 150)
+    }
+  }
+
+  @Test
+  fun dogSpriteArtRendersUnclippedConsistentFrames() {
+    assertEquals(listOf(PetSpecies.DOG), PetSpecies.availableEntries)
+    assertEquals(PetSpecies.DOG, PetSpecies.fromNameOrDefault("CAT"))
+    assertEquals(PetSpecies.DOG, PetSpecies.fromNameOrDefault("UNKNOWN"))
+
+    val stages = listOf(EvolutionStage.BABY, EvolutionStage.TEEN, EvolutionStage.ADULT)
+    val anims = ProceduralPetAnim.entries
+    val s = DogSpriteArt.SIZE
+    for (stage in stages) {
+      for (anim in anims) {
+        val frames = mutableListOf<IntArray>()
+        for (f in 0..3) {
+          val px = DogSpriteArt.renderFrame(
+            stage = stage,
+            anim = anim,
+            frame = f,
+            sick = anim == ProceduralPetAnim.SICK,
+            showEmote = anim == ProceduralPetAnim.SICK,
+          )
+          assertEquals(s * s, px.size)
+          var opaque = 0
+          for (y in 0 until s) {
+            for (x in 0 until s) {
+              if (px[y * s + x] != 0) {
+                opaque++
+                assertTrue("$stage $anim f$f clipped at top (y=$y)", y >= 1)
+                assertTrue("$stage $anim f$f clipped at bottom (y=$y)", y <= s - 2)
+                assertTrue("$stage $anim f$f clipped at left (x=$x)", x >= 1)
+                assertTrue("$stage $anim f$f clipped at right (x=$x)", x <= s - 2)
+              }
+            }
+          }
+          assertTrue("$stage $anim f$f has too few pixels ($opaque)", opaque > 400)
+          frames.add(px)
+        }
+        // Ensure frames actually animate (frame 0 != frame 2 for every animation)
+        assertFalse("$stage $anim frames 0 and 2 should differ", frames[0].contentEquals(frames[2]))
+      }
+    }
+    // Verify Adult renders distinctly from Teen (bandana + feathered curled tail) and Baby
+    val babySit = DogSpriteArt.renderFrame(EvolutionStage.BABY, ProceduralPetAnim.IDLE_SITTING, 0)
+    val teenSit = DogSpriteArt.renderFrame(EvolutionStage.TEEN, ProceduralPetAnim.IDLE_SITTING, 0)
+    val adultSit = DogSpriteArt.renderFrame(EvolutionStage.ADULT, ProceduralPetAnim.IDLE_SITTING, 0)
+    assertFalse("Baby and Teen should differ", babySit.contentEquals(teenSit))
+    assertFalse("Teen and Adult should differ", teenSit.contentEquals(adultSit))
+
+    // Check procedural anim resolver mappings
+    val dog = PetSnapshot(species = PetSpecies.DOG, stage = EvolutionStage.ADULT, hunger = 80)
+    assertEquals(ProceduralPetAnim.WALK, resolveProceduralPetAnim(dog, PetBehaviorState.IDLE_WALK, false))
+    assertEquals(ProceduralPetAnim.HUNGRY, resolveProceduralPetAnim(dog.copy(hunger = 20), PetBehaviorState.IDLE_WALK, false))
+    assertEquals(ProceduralPetAnim.HAPPY_JUMP, resolveProceduralPetAnim(dog, PetBehaviorState.PLAYING, false))
+    assertEquals(ProceduralPetAnim.IDLE_SITTING, resolveProceduralPetAnim(dog, PetBehaviorState.SITTING, false))
+    assertEquals(ProceduralPetAnim.SICK, resolveProceduralPetAnim(dog.copy(sick = true), PetBehaviorState.IDLE_WALK, true))
+    assertEquals(ProceduralPetAnim.SLEEPING, resolveProceduralPetAnim(dog.copy(sleeping = true), PetBehaviorState.SLEEPING, false))
   }
 }
 

@@ -17,7 +17,7 @@ data class PetProfile(
   @DocumentId val docId: String = "",
   val userId: String = "",
   val name: String = "Mochi",
-  val species: String = PetSpecies.CAT.name,
+  val species: String = PetSpecies.DOG.name,
   val speciesPalette: String = SpeciesPalette.SAGE_MOSS.name,
   val stage: String = EvolutionStage.EGG.name,
   val xp: Long = 0L,
